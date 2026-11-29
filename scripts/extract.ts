@@ -131,9 +131,11 @@ async function main() {
     });
 
     // a target → the anchor it points at. Targets hover built itself carry the anchor's own
-    // startCoord; targets taken from a native link carry the link's destination, which sits
-    // near (usually a little above) the entry, so the nearest anchor start on that page wins.
-    // Failing a location, a numeric refIndex names the anchor by its label.
+    // startCoord; targets taken from a native link carry the link's destination, which sits on
+    // or a little above the entry (y up), so the first anchor starting at or below the point
+    // wins, not the nearest one: with short entries the destination of entry 6 can be closer
+    // to the start of entry 5 above it. Failing a location, a numeric refIndex names the
+    // anchor by its label.
     const byIndex = new Map(anchors.filter((a) => a.index != null).map((a) => [String(a.index), a.id]));
     const anchorFor = (t: { refIndex: RefIndex | null; location: PageLocation | null }): string | null => {
       const loc = t.location;
@@ -141,19 +143,20 @@ async function main() {
         let best: [number, string] | null = null;
         for (const a of anchors) {
           if (a.pageNumber !== loc.pageIndex + 1) continue;
-          const dy = Math.abs(a.startCoord.y - loc.y);
+          const below = loc.y - a.startCoord.y; // how far the anchor starts below the point
           const dx = Math.abs(a.startCoord.x - loc.x);
-          if (dy > 15 || dx > 60) continue;
-          const d = dy + dx / 10;
+          if (below < -1 || below > 20 || dx > 60) continue;
+          const d = below + dx / 10;
           if (!best || d < best[0]) best = [d, a.id];
         }
         if (best) return best[1];
       }
       return t.refIndex != null ? (byIndex.get(String(t.refIndex)) ?? null) : null;
     };
+    // hover reads a destination without a left edge (/FitH, /XYZ null y) as x = 0.
     const toLanding = (loc: PageLocation) => ({
       page: loc.pageIndex,
-      x: r2(loc.x),
+      x: loc.x === 0 ? null : r2(loc.x),
       y: r2(heights[loc.pageIndex] - loc.y),
     });
 

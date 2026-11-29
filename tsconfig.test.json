@@ -1,5 +1,6 @@
 {
-  // The test tier: `test/` plus the one script that feeds it. Separate from
+  // The test tier: `test/` plus the scripts that drive the analysis headlessly
+  // (build_fixtures.ts feeds it; extract.ts feeds cite-drill). Separate from
   // tsconfig.node.json because these files import `src/` — a Node-typed program
   // that also pulls in browser code redeclares globals (see tsconfig.json) —
   // and separate from tsconfig.json because they need `bun:test` and
@@ -15,5 +16,5 @@
     // whose import closure reaches pdf/pdfium_init.ts.
     "types": ["bun", "chrome"]
   },
-  "include": ["src/types/**/*", "test/**/*", "scripts/build_fixtures.ts"]
+  "include": ["src/types/**/*", "test/**/*", "scripts/build_fixtures.ts", "scripts/extract.ts"]
 }

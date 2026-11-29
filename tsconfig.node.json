@@ -13,6 +13,6 @@
     "types": ["node"]
   },
   "include": ["vite.config.js", "scripts/**/*"],
-  // build_fixtures.ts imports src/ and is checked by tsconfig.test.json.
-  "exclude": ["scripts/build_fixtures.ts"]
+  // build_fixtures.ts and extract.ts import src/ and are checked by tsconfig.test.json.
+  "exclude": ["scripts/build_fixtures.ts", "scripts/extract.ts"]
 }

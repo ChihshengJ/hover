@@ -130,16 +130,26 @@ async function main() {
       return ref;
     });
 
-    // a target's jump location → the anchor it points at
-    const anchorAt = (loc: PageLocation | null): string | null => {
-      if (!loc) return null;
-      let best: [number, string] | null = null;
-      for (const a of anchors) {
-        if (a.pageNumber !== loc.pageIndex + 1) continue;
-        const d = Math.abs(a.startCoord.x - loc.x) + Math.abs(a.startCoord.y - loc.y);
-        if (d < 2 && (!best || d < best[0])) best = [d, a.id];
+    // a target → the anchor it points at. Targets hover built itself carry the anchor's own
+    // startCoord; targets taken from a native link carry the link's destination, which sits
+    // near (usually a little above) the entry, so the nearest anchor start on that page wins.
+    // Failing a location, a numeric refIndex names the anchor by its label.
+    const byIndex = new Map(anchors.filter((a) => a.index != null).map((a) => [String(a.index), a.id]));
+    const anchorFor = (t: { refIndex: RefIndex | null; location: PageLocation | null }): string | null => {
+      const loc = t.location;
+      if (loc) {
+        let best: [number, string] | null = null;
+        for (const a of anchors) {
+          if (a.pageNumber !== loc.pageIndex + 1) continue;
+          const dy = Math.abs(a.startCoord.y - loc.y);
+          const dx = Math.abs(a.startCoord.x - loc.x);
+          if (dy > 15 || dx > 60) continue;
+          const d = dy + dx / 10;
+          if (!best || d < best[0]) best = [d, a.id];
+        }
+        if (best) return best[1];
       }
-      return best ? best[1] : null;
+      return t.refIndex != null ? (byIndex.get(String(t.refIndex)) ?? null) : null;
     };
     const toLanding = (loc: PageLocation) => ({
       page: loc.pageIndex,
@@ -149,7 +159,7 @@ async function main() {
 
     // ---- citations
     const citations = details.map((c, i) => {
-      const targets = [...new Set(c.allTargets.map((t) => anchorAt(t.location)).filter((t): t is string => !!t))];
+      const targets = [...new Set(c.allTargets.map(anchorFor).filter((t): t is string => !!t))];
       const out: Record<string, unknown> = {
         id: `c${i + 1}`,
         text: c.text,

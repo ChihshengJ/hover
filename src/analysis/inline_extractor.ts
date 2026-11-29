@@ -865,13 +865,16 @@ export class InlineExtractor {
           flags |= CitationFlags.MULTI_REF;
         }
 
-        // Compute a merged bounding rect from all items in the group
+        // Compute a merged bounding rect from all items in the group. An
+        // item's `y` is its top edge in PDF space (y up), so it reaches down
+        // to `y - height`; taking `y` as the bottom put every superscript
+        // box one glyph height above its text, off its own link.
         const firstItem = group[0];
         const lastItem = group[group.length - 1];
         const mergedX = firstItem.x;
-        const mergedY = Math.min(...group.map((g) => g.y));
+        const mergedBottom = Math.min(...group.map((g) => g.y - g.height));
         const mergedRight = lastItem.x + lastItem.width;
-        const mergedTop = Math.max(...group.map((g) => g.y + g.height));
+        const mergedTop = Math.max(...group.map((g) => g.y));
 
         citations.push({
           type: "superscript",
@@ -884,7 +887,7 @@ export class InlineExtractor {
               x: mergedX,
               y: pageHeight - mergedTop,
               width: mergedRight - mergedX,
-              height: mergedTop - mergedY,
+              height: mergedTop - mergedBottom,
             },
           ],
           refIndices: validIndices,

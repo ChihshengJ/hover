@@ -457,21 +457,26 @@ export class CitationBuilder {
   }
 
   /**
-   * Check if citation rects overlap with a native link rect
+   * Whether a native link covers one of the citation's rects: they overlap
+   * by at least half the smaller of the two, across and down.
+   *
+   * Measured on 32 PMC/PLOS papers, a link's rect holds its text's rect to
+   * within about 1.5 pt across and 4 pt down, and a single-digit superscript
+   * is often under 5 pt wide. The old test asked for 5 pt of overlap each
+   * way, so such a citation never matched its own link and the link was
+   * imported again as a second citation. Half of the smaller rect accepts a
+   * tiny glyph inside its link and still rejects a link that only touches a
+   * neighbouring citation, as in dense "[1,2,3]" runs.
    */
   #rectsOverlap(citRects: Rect[], nativeRect: Rect): boolean {
-    // Smaller tolerance for more precise overlap, works for some papers with dense citations
-    const tolerance = -5;
+    const half = (a0: number, a1: number, b0: number, b1: number) =>
+      Math.min(a1, b1) - Math.max(a0, b0) >= 0.5 * Math.min(a1 - a0, b1 - b0);
 
     for (const rect of citRects) {
-      const overlapX =
-        rect.x < nativeRect.x + nativeRect.width + tolerance &&
-        rect.x + rect.width > nativeRect.x - tolerance;
-      const overlapY =
-        rect.y < nativeRect.y + nativeRect.height + tolerance &&
-        rect.y + rect.height > nativeRect.y - tolerance;
-
-      if (overlapX && overlapY) {
+      if (
+        half(rect.x, rect.x + rect.width, nativeRect.x, nativeRect.x + nativeRect.width) &&
+        half(rect.y, rect.y + rect.height, nativeRect.y, nativeRect.y + nativeRect.height)
+      ) {
         return true;
       }
     }

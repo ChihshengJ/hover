@@ -8,10 +8,13 @@
  * with the page's `/Rotate` applied. Two reads can't follow it, because the
  * engine used non-standard `EPDF*` calls for them:
  *
- * - **Rect orientation.** Rects are normalised (top is the larger y), as the
- *   engine's `EPDFAnnot_GetRect` did. Hover then shifted links on pages whose
- *   `/Rect`s are written bottom-up, which `pageWritesRectsReversed` keeps
- *   as it was.
+ * - **Rect orientation.** Rects are normalised (top is the larger y), so a
+ *   `/Rect` written bottom-up lands where one written top-down does. The
+ *   engine placed the origin at the top edge as written, the bottom on such a
+ *   page, and Hover moved those links up by their own height to make up for
+ *   it; with the edges put in order here that shift would move them twice
+ *   (a full link height above their text, checked on 13 PMC papers), so it
+ *   is gone.
  * - **Colour.** `FPDFAnnot_GetColor` refuses any annotation with an
  *   appearance stream, and standard PDFium can't read the `/C` array
  *   directly. The colour comes from the appearance stream's paths instead:
@@ -50,31 +53,6 @@ const FORM_OBJECT = 5;
 export interface PageAnnotations {
   links: NativeLink[];
   markup: NativeMarkup[];
-}
-
-/**
- * Whether the page's `/Rect`s run the wrong way (bottom above top), judged
- * from its first five annotations of any kind. Hover's links on such a page
- * have always been moved up by their own height (formerly
- * `pdf/annotations.ts#normalizeAnnotationRects`). Kept as it was so link
- * positions don't move.
- * TODO: neither placement lines up with the link text in `rotate example.pdf`,
- * the one fixture this applies to; worth a look on its own.
- */
-function pageWritesRectsReversed(ffi: PdfiumFFI, pagePtr: number, count: number) {
-  const pdfium = ffi.pdfium;
-  for (let i = 0; i < Math.min(count, 5); i++) {
-    const annot = pdfium.FPDFPage_GetAnnot(pagePtr, i);
-    if (!annot) continue;
-    try {
-      // FS_RECTF: left, top, right, bottom.
-      const edges = ffi.readF32Out(4, (rect) => pdfium.FPDFAnnot_GetRect(annot, rect));
-      if (edges && edges[3] > edges[1]) return true;
-    } finally {
-      pdfium.FPDFPage_CloseAnnot(annot);
-    }
-  }
-  return false;
 }
 
 /** An annotation string entry; "" when absent or empty. */
@@ -344,10 +322,6 @@ export function readPageAnnotations(
       } finally {
         pdfium.FPDFPage_CloseAnnot(annot);
       }
-    }
-
-    if (result.links.length > 0 && pageWritesRectsReversed(ffi, pagePtr, count)) {
-      for (const link of result.links) link.rect.origin.y -= link.rect.size.height;
     }
   });
   return result;

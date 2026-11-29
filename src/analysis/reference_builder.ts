@@ -1159,11 +1159,13 @@ function buildPageRanges(
       });
     }
 
+    // PDF space, y up. An item's (and a line's) `y` is its top edge, so the
+    // bottom is `y - height`.
     if (line.items?.length > 0) {
       const minX = Math.min(...line.items.map((i) => i.x));
       const maxX = Math.max(...line.items.map((i) => i.x + i.width));
-      const minY = Math.min(...line.items.map((i) => i.y));
-      const maxY = Math.max(...line.items.map((i) => i.y + i.height));
+      const minY = Math.min(...line.items.map((i) => i.y - i.height));
+      const maxY = Math.max(...line.items.map((i) => i.y));
 
       pageRanges.get(line.pageNumber).rects.push({
         x: minX,
@@ -1172,11 +1174,12 @@ function buildPageRanges(
         height: maxY - minY,
       });
     } else {
+      const height = line.fontSize || 12;
       pageRanges.get(line.pageNumber).rects.push({
         x: line.x,
-        y: line.y,
+        y: line.y - height,
         width: 200,
-        height: line.fontSize || 12,
+        height,
       });
     }
   }

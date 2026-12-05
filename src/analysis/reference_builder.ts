@@ -91,6 +91,8 @@ import {
   SECTION_NUMBER_STRIP,
   POST_REFERENCE_SECTION_PATTERN,
   AUTHOR_YEAR_BLOCKS,
+  foldFullWidth,
+  normalizeHeadingText,
 } from "./lexicon.js";
 
 const EMPTY_RESULT: ReferenceIndex = {
@@ -253,7 +255,7 @@ function findReferenceSectionFromOutline(
 function findOutlineReferenceEntry(items: OutlineItem[]): OutlineItem | null {
   for (const item of items) {
     if (item.top === 0) continue;
-    const stripped = (item.title || "")
+    const stripped = normalizeHeadingText(foldFullWidth(item.title || "").trim())
       .replace(SECTION_NUMBER_STRIP, "")
       .trim();
 
@@ -306,7 +308,7 @@ function findReferenceSectionByHeading(
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const strippedText = line.text
+      const strippedText = normalizeHeadingText(line.text.trim())
         .replace(SECTION_NUMBER_STRIP, "")
         .trim()
         .toLowerCase();
@@ -616,7 +618,11 @@ function findReferenceSectionEnd(
       const text = line.text.trim();
 
       if (text.length <= 3) continue;
-      const isPageBreak = lastValidLine?.pageNumber !== pageNum;
+      // Before any line has been accepted, the heading's page is the one the
+      // section is on, not a new page: its lines are not running headers
+      // however far they are indented (a list in the right-hand column).
+      const isPageBreak =
+        (lastValidLine?.pageNumber ?? start.pageNumber) !== pageNum;
       const isHeaderFooter =
         line.y >= pageHeight - headerHeight ||
         line.y <= footerHeight ||
@@ -630,10 +636,13 @@ function findReferenceSectionEnd(
         new RegExp(`page\\s+${pageNum}`, "i").test(text) && text.length < 10;
       if (isPageNumber) continue;
 
-      const strippedText = text
-        .replace(SECTION_NUMBER_STRIP, "")
-        .replace(/\s+/g, "")
-        .toLowerCase();
+      // Tried with spaces collapsed, for the multi-word indicators
+      // ("Supporting Information", "Author contributions"), and with them
+      // removed, for a letter-spaced heading ("A PPEN DI X").
+      const strippedText = normalizeHeadingText(
+        text.replace(SECTION_NUMBER_STRIP, "").replace(/\s+/g, " ").trim(),
+      ).toLowerCase();
+      const unspacedText = strippedText.replace(/\s+/g, "");
 
       const isBoldAndLarge =
         line.fontSize > bodyFontSize * 1.5 && line.fontStyle === FontStyle.BOLD;
@@ -647,7 +656,8 @@ function findReferenceSectionEnd(
         /\d+/.test(line as unknown as string) &&
         line.text.length > 3;
       const isDirectIndicator =
-        POST_REFERENCE_SECTION_PATTERN.test(strippedText);
+        POST_REFERENCE_SECTION_PATTERN.test(strippedText) ||
+        POST_REFERENCE_SECTION_PATTERN.test(unspacedText);
       const isBigJump =
         line.y === marginBottom &&
         marginBottom > bodyMarginBottom + 0.4 * pageHeight &&

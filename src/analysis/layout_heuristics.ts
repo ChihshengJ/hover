@@ -20,6 +20,22 @@ export interface CharRecord {
   charCode: number;
   /** null when PDFium reports no box. */
   box: CharBox | null;
+  /**
+   * Rotation of the glyph on the page, in radians counter-clockwise (PDFium's
+   * `FPDFText_GetCharAngle`; negative when it has none). Absent in recordings
+   * made before it was read, which then count as upright.
+   */
+  angle?: number;
+}
+
+/**
+ * A glyph set sideways, a quarter turn either way from upright: the text of a
+ * landscape table or a figure's axis label on a portrait page. Its box is
+ * still axis-aligned, so its "height" is the glyph's width and a run of it is
+ * one or two characters.
+ */
+export function isRotatedAngle(angle: number | undefined): boolean {
+  return angle != null && angle >= 0 && Math.abs(Math.sin(angle)) > 0.5;
 }
 
 export interface TextRun {
@@ -33,6 +49,8 @@ export interface TextRun {
   top: number;
   width: number;
   height: number;
+  /** Set (true) only for runs of rotated glyphs; see `isRotatedAngle`. */
+  rotated?: boolean;
 }
 
 /** A run under construction, before `finish()` turns it into a `TextRun`. */
@@ -47,6 +65,7 @@ interface PartialRun {
   bottom: number;
   maxHeight: number;
   lastVisibleCharCode: number;
+  rotated: boolean;
 }
 
 /**
@@ -166,6 +185,7 @@ export function groupCharsIntoRuns(
     index: number,
     charCode: number,
     box: CharBox,
+    angle: number | undefined,
   ): PartialRun => ({
     startIndex: index,
     endIndex: index,
@@ -177,6 +197,7 @@ export function groupCharsIntoRuns(
     bottom: box.bottom,
     maxHeight: box.height,
     lastVisibleCharCode: charCode,
+    rotated: isRotatedAngle(angle),
   });
 
   const finish = () => {
@@ -200,11 +221,12 @@ export function groupCharsIntoRuns(
       top: run.top,
       width,
       height,
+      ...(run.rotated ? { rotated: true } : {}),
     });
   };
 
   for (let i = 0; i < chars.length; i++) {
-    const { charCode, box } = chars[i];
+    const { charCode, box, angle } = chars[i];
     const isNewline = isNewlineCode(charCode);
     const isControlChar = charCode < 32 && !isNewline;
 
@@ -233,7 +255,7 @@ export function groupCharsIntoRuns(
     if (box.height > MAX_CHAR_HEIGHT || box.width > MAX_CHAR_WIDTH) continue;
 
     if (!current) {
-      current = startRun(i, charCode, box);
+      current = startRun(i, charCode, box, angle);
       continue;
     }
 
@@ -264,16 +286,20 @@ export function groupCharsIntoRuns(
     // entire lines, and enables per-character text selection).
     const cjkBoundary = isCJK(charCode) || isCJK(lastCode);
 
+    // Upright and rotated glyphs never share a run.
+    const rotationBoundary = isRotatedAngle(angle) !== current.rotated;
+
     if (
       hasTrailingWhitespace ||
       !sameLine ||
       !isAdjacent ||
       digitAlphaBoundary ||
       punctuationDigitBoundary ||
-      cjkBoundary
+      cjkBoundary ||
+      rotationBoundary
     ) {
       finish();
-      current = startRun(i, charCode, box);
+      current = startRun(i, charCode, box, angle);
       continue;
     }
 

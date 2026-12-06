@@ -13,7 +13,9 @@
  * - reference anchors → `references` (regions from `pageRanges`, label from `index`);
  * - citations → `citations`, with `targets` (the anchors their jump locations point at)
  *   and `landing` (where a click jumps to);
- * - the outline tree → `outline`, with levels from the nesting depth.
+ * - the outline tree → `outline`, with levels from the nesting depth;
+ * - cross-references ("Figure 2", "Table 1", "Eq. 3", "Section 4") → `crossrefs`, with their
+ *   kind and `landing`; a caption's own label (`isDefinition`) is not one.
  *
  * `--raw` prints the unconverted analysis instead, to check a conversion by eye.
  * The pipeline's own logging goes to stderr only with VERBOSE_ANALYSIS=1.
@@ -32,7 +34,7 @@ import { analyzeDocument } from "../src/analysis/pipeline.js";
 import type { ReferenceAnchor } from "../src/analysis/reference_builder.js";
 import { loadPdfium } from "../test/support/pdfium.js";
 
-const VERSION = "0.1";
+const VERSION = "0.2";
 
 type Box = [number, number, number, number];
 type Region = { page: number; box: Box };
@@ -184,6 +186,24 @@ async function main() {
     };
     walk(analysis.outline, 1);
 
+    // ---- cross-references
+    const KIND: Record<string, string> = { figure: "fig", table: "table", equation: "disp-formula",
+                                           section: "sec", appendix: "app" };
+    const crossrefs: Record<string, unknown>[] = [];
+    for (const [, refs] of [...analysis.crossRefsByPage].sort((a, b) => a[0] - b[0])) {
+      for (const x of refs) {
+        if (x.isDefinition) continue;
+        const out: Record<string, unknown> = {
+          id: `x${crossrefs.length + 1}`,
+          text: x.text,
+          kind: KIND[x.type] ?? "other",
+          regions: x.rects.map((rect) => ({ page: x.pageNumber - 1, box: fromTopLeft(rect) })),
+        };
+        if (x.targetLocation) out.landing = toLanding(x.targetLocation);
+        crossrefs.push(out);
+      }
+    }
+
     console.log(JSON.stringify({
       schema: "cite-drill/prediction@0.2",
       id,
@@ -191,6 +211,7 @@ async function main() {
       references,
       citations,
       outline,
+      crossrefs,
     }));
   } finally {
     document.close();

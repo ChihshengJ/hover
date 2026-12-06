@@ -1,0 +1,93 @@
+/**
+ * The text rules the reference and citation finders depend on: full-width
+ * forms folded to ASCII, heading lines normalised for the section patterns,
+ * and glyphs set sideways kept apart from upright text.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import {
+  POST_REFERENCE_SECTION_PATTERN,
+  REFERENCE_SECTION_PATTERN,
+  foldFullWidth,
+  normalizeHeadingText,
+} from "../src/analysis/lexicon.js";
+import {
+  type CharRecord,
+  groupCharsIntoRuns,
+  isRotatedAngle,
+} from "../src/analysis/layout_heuristics.js";
+
+describe("foldFullWidth", () => {
+  test("turns full-width brackets, digits and Latin into ASCII, one for one", () => {
+    const text = "［１］ Ｌｉｕ Ｊ Ｔ， ２０２２　３－７";
+    const folded = foldFullWidth(text);
+    expect(folded).toBe("[1] Liu J T, 2022 3-7");
+    expect(folded.length).toBe(text.length);
+  });
+
+  test("leaves CJK and plain text alone", () => {
+    expect(foldFullWidth("参考文献 References [1]")).toBe("参考文献 References [1]");
+  });
+});
+
+describe("reference headings", () => {
+  const isHeading = (line: string) =>
+    REFERENCE_SECTION_PATTERN.test(
+      normalizeHeadingText(foldFullWidth(line).trim()).toLowerCase(),
+    );
+
+  test("CJK headings, letter-spaced or with a colon", () => {
+    expect(isHeading("参 考 文 献\r")).toBe(true);
+    expect(isHeading("参考文献：\r")).toBe(true);
+    expect(isHeading("參考文獻")).toBe(true);
+  });
+
+  test("English headings, with or without a colon", () => {
+    expect(isHeading("References")).toBe(true);
+    expect(isHeading("References:")).toBe(true);
+    expect(isHeading("Works Cited")).toBe(true);
+    expect(isHeading("References to prior work")).toBe(false);
+  });
+
+  test("the headings that end a reference list", () => {
+    const ends = (line: string) =>
+      POST_REFERENCE_SECTION_PATTERN.test(
+        normalizeHeadingText(line.replace(/\s+/g, " ").trim()).toLowerCase(),
+      );
+    expect(ends("Supporting Information")).toBe(true);
+    expect(ends("Appendix A")).toBe(true);
+    expect(ends("Appendix 2:")).toBe(true);
+    expect(ends("Supplementary Materials")).toBe(true);
+    expect(ends("Appendix A: Average Results for Each Condition")).toBe(false);
+  });
+});
+
+describe("sideways glyphs", () => {
+  test("a quarter turn either way is sideways; upright, upside down and unknown are not", () => {
+    expect(isRotatedAngle(Math.PI / 2)).toBe(true);
+    expect(isRotatedAngle((3 * Math.PI) / 2)).toBe(true);
+    expect(isRotatedAngle(0)).toBe(false);
+    expect(isRotatedAngle(Math.PI)).toBe(false);
+    expect(isRotatedAngle(-1)).toBe(false);
+    expect(isRotatedAngle(undefined)).toBe(false);
+  });
+
+  test("upright and sideways glyphs never share a run", () => {
+    const glyph = (ch: string, left: number, angle: number): CharRecord => ({
+      charCode: ch.codePointAt(0)!,
+      box: { left, right: left + 4, bottom: 100, top: 106, width: 4, height: 6 },
+      angle,
+    });
+    const runs = groupCharsIntoRuns([
+      glyph("a", 10, 0),
+      glyph("b", 14, 0),
+      glyph("1", 18, Math.PI / 2),
+      glyph("2", 22, Math.PI / 2),
+    ]);
+    expect(runs.map((r) => [r.content, r.rotated ?? false])).toEqual([
+      ["ab", false],
+      ["12", true],
+    ]);
+  });
+});

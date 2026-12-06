@@ -136,6 +136,7 @@ export interface PdfiumFunctions {
     bottom: number,
   ): number;
   FPDFText_GetFontSize(textPage: number, index: number): number;
+  FPDFText_GetCharAngle(textPage: number, index: number): number;
   FPDFText_GetFontInfo(
     textPage: number,
     index: number,
@@ -368,6 +369,7 @@ const FUNCTION_NAMES: Record<keyof PdfiumFunctions, true> = {
   FPDFText_CountRects: true,
   FPDFText_GetRect: true,
   FPDFText_GetFontSize: true,
+  FPDFText_GetCharAngle: true,
   FPDFText_GetFontInfo: true,
   FPDFText_GetTextObject: true,
   FPDFText_FindStart: true,

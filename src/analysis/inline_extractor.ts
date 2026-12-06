@@ -109,6 +109,7 @@ import {
   parseCitationChunk,
   cloneRegex,
   AUTHOR_YEAR_BLOCKS,
+  foldFullWidth,
 } from "./lexicon.js";
 
 function escapeForRegex(str: string): string {
@@ -148,10 +149,12 @@ export class InlineTextAdapter implements RawPageTextSource {
 
   /** @param pageIndex 0-based */
   getPageFullText(pageIndex: number) {
-    const result = this.#source.getPageFullText(pageIndex);
-    const text = result.fullText;
+    const raw = this.#source.getPageFullText(pageIndex);
+    if (!raw.fullText) return raw;
 
-    if (!text) return result;
+    // Full-width forms as ASCII, one char for one, so offsets are unchanged.
+    const result = { ...raw, fullText: foldFullWidth(raw.fullText) };
+    const text = result.fullText;
 
     // Scan for zero-width markers (and any line-break a continuation hyphen
     // carries with it)
@@ -306,13 +309,23 @@ export class InlineExtractor {
         isInRefSection,
       );
 
-      if (!isInRefSection && citations.length < 5) {
+      // Superscript numbers are only looked for in body text: not in an
+      // author-year paper (its entries are numbered here only by position, so
+      // any small number "matches" one), and not after the reference list
+      // (appendix tables, author notes).
+      const isAfterRefSection = refSectionEnd > 0 && pageNum > refSectionEnd;
+      if (
+        !isInRefSection &&
+        !isAfterRefSection &&
+        !this.#detectedFormat.isAuthorYear &&
+        citations.length < 5
+      ) {
         citations.push(
           ...this.#scanPageForSuperscripts(pageNum, bodyLineHeight, false),
         );
       }
 
-      allCitations.push(...citations);
+      allCitations.push(...this.#dropInsideReferences(citations, pageNum));
       allCrossRefs.push(...crossRefs);
     }
 
@@ -327,6 +340,47 @@ export class InlineExtractor {
       crossRefs: allCrossRefs,
       detectedFormat: this.#detectedFormat,
     };
+  }
+
+  /**
+   * Citations found inside a reference entry are the entry's own label or
+   * numbers in it ("[12]", "2019;12:34"). Only the first and last pages of the
+   * section are scanned at all, but there the entries share the page with body
+   * text, so the test is by box: a citation whose centre lies in an entry's
+   * line box is dropped.
+   */
+  #dropInsideReferences(
+    citations: RawCitation[],
+    pageNumber: number,
+  ): RawCitation[] {
+    if (citations.length === 0) return citations;
+    const pageHeight = this.#textIndex.getPageDimensions(pageNumber)?.height;
+    if (!pageHeight) return citations;
+
+    // Entry line boxes are PDF space (y up, `y` the bottom edge); citation
+    // rects are top-left. Flip the entries once.
+    const boxes: Array<[number, number, number, number]> = [];
+    for (const anchor of this.#signatures) {
+      for (const range of anchor.pageRanges) {
+        if (range.pageNumber !== pageNumber) continue;
+        for (const r of range.rects) {
+          const top = pageHeight - (r.y + r.height);
+          boxes.push([r.x, top, r.x + r.width, top + r.height]);
+        }
+      }
+    }
+    if (boxes.length === 0) return citations;
+
+    return citations.filter((c) => {
+      const r = c.rects?.[0];
+      if (!r) return true;
+      const cx = r.x + r.width / 2;
+      const cy = r.y + r.height / 2;
+      return !boxes.some(
+        ([x0, y0, x1, y1]) =>
+          cx >= x0 - 1 && cx <= x1 + 1 && cy >= y0 - 1 && cy <= y1 + 1,
+      );
+    });
   }
 
   /**
@@ -813,12 +867,20 @@ export class InlineExtractor {
     if (!lines?.length) return citations;
 
     const heightThreshold = bodyLineHeight * 0.7;
+    // How far a superscript's digits sit above the text before it: their
+    // bottom edge clears that text's bottom edge (its baseline, or lower with
+    // a descender) by at least this much. Subscripts (CO2, log10) sit lower,
+    // and small digits in a table cell or on an axis sit on the baseline.
+    const minRaise = bodyLineHeight * 0.2;
 
     for (const line of lines) {
       const groups: TextItem[][] = [];
 
       for (const item of line.items) {
         if (item.height >= heightThreshold) continue;
+        // A rotated glyph's box is sideways: its "height" is its width, so a
+        // landscape table or an axis label would read as small text.
+        if (item.rotated) continue;
 
         if (groups.length > 0) {
           const lastGroup = groups[groups.length - 1];
@@ -855,6 +917,15 @@ export class InlineExtractor {
         );
 
         if (validIndices.length === 0) continue;
+
+        if (!this.#isRaised(line.items, group, minRaise, bodyLineHeight)) {
+          continue;
+        }
+        // On the first page, a number raised after a capitalised word is an
+        // author's affiliation ("Hao FAN1,2", "Geiser2"), not a citation.
+        if (pageNumber === 1 && this.#followsCapitalisedWord(line.items, group)) {
+          continue;
+        }
 
         // Determine flags
         let flags = CitationFlags.NONE;
@@ -900,6 +971,40 @@ export class InlineExtractor {
     }
 
     return citations;
+  }
+
+  /**
+   * Whether a group of small items is set as a superscript: its digits' bottom
+   * edge sits at least `minRaise` above the bottom of the upright item right
+   * before the group, which is close by. A group that starts its line has no
+   * such item and is not one; at the start of a line small digits are a
+   * footnote's own number.
+   */
+  #isRaised(
+    items: TextItem[],
+    group: TextItem[],
+    minRaise: number,
+    bodyLineHeight: number,
+  ): boolean {
+    const at = items.indexOf(group[0]);
+    const prev = at > 0 ? items[at - 1] : null;
+    if (!prev || prev.rotated) return false;
+    const gap = group[0].x - (prev.x + prev.width);
+    if (gap > bodyLineHeight * 1.5) return false;
+
+    const digits = group.filter((g) => /\d/.test(g.str));
+    if (digits.length === 0) return false;
+    // `y` is an item's top edge in PDF space (y up); its bottom is y - height.
+    const digitBottom = Math.min(...digits.map((g) => g.y - g.height));
+    const prevBottom = prev.y - prev.height;
+    return digitBottom >= prevBottom + minRaise;
+  }
+
+  /** Whether the item right before the group ends in a capitalised word. */
+  #followsCapitalisedWord(items: TextItem[], group: TextItem[]): boolean {
+    const at = items.indexOf(group[0]);
+    const prev = at > 0 ? items[at - 1].str.trimEnd() : "";
+    return /(?:^|[\s\-\u2010])\p{Lu}[\p{L}'\u2019.\-]*$/u.test(prev);
   }
 
   /**

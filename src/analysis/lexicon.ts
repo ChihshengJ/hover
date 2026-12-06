@@ -458,29 +458,167 @@ export function foldFullWidth(text: string): string {
 
 /**
  * A heading line as the reference-section patterns expect it: the space that
- * CJK typesetting puts between the characters of a heading ("参 考 文 献") is
- * closed up, and a trailing colon ("参考文献：", "References:") is dropped.
- * Run it after `foldFullWidth`, so a full-width colon is already ASCII.
+ * CJK typesetting puts between the characters of a heading ("参 考 文 献",
+ * "참 고 문 헌") is closed up, a trailing colon ("参考文献：", "References:") is
+ * dropped, and accents are removed, so "REFERENCIAS BIBLIOGRAFICAS" printed
+ * without them still matches. Run it after `foldFullWidth`, so a full-width
+ * colon is already ASCII. Not for text whose offsets matter: removing an
+ * accent can shorten it.
  */
 export function normalizeHeadingText(text: string): string {
-  return text
-    .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, "")
-    .replace(/\s*:\s*$/, "");
+  return stripAccents(
+    text
+      .replace(/(?<=[\u3400-\u9fff\uac00-\ud7af])\s+(?=[\u3400-\u9fff\uac00-\ud7af])/g, "")
+      .replace(/\s*:\s*$/, ""),
+  );
+}
+
+/** Combining marks removed ("Références" → "References"); Hangul and kana recomposed. */
+function stripAccents(text: string): string {
+  if (/^[\x00-\x7f]*$/.test(text)) return text;
+  return text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
 }
 
 /**
- * Patterns to identify the start of a reference section
- * Tested against line text after stripping section numbers
+ * A pattern matching a whole heading that is one of `names`, as
+ * `normalizeHeadingText` leaves it: case and accents ignored, any run of
+ * spaces matching any other. `suffix` is pattern source appended to the
+ * alternatives ("Appendix A").
  */
-export const REFERENCE_SECTION_PATTERN =
-  /^(?:references?|references\s+and\s+notes|bibliography|works\s+cited|citations|literature\s+cited|cited\s+literature|bibliographical\s+references|参考文献|參考文獻)$/i;
+function headingPattern(names: readonly string[], suffix = ""): RegExp {
+  const alternatives = names
+    .map((name) =>
+      stripAccents(name.toLowerCase())
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        .replace(/\s+/g, "\\s*"),
+    )
+    .join("|");
+  return new RegExp(`^(?:${alternatives})${suffix}$`, "i");
+}
+
+/**
+ * Headings that open a reference list, in the languages hover reads. Only
+ * names that head nothing else: "Sources", "Quellen" and "Literatura"
+ * (Spanish, Portuguese, Polish) can also head a section of the body, so they
+ * are left out. Russian is left out for now: Problemy Endokrinologii draws
+ * its heading after the entries under it, and the backward probe finds those
+ * lists better than the heading does.
+ */
+const REFERENCE_HEADINGS = [
+  // English
+  "references",
+  "reference",
+  "references and notes",
+  "bibliography",
+  "works cited",
+  "citations",
+  "literature cited",
+  "cited literature",
+  "bibliographical references",
+  // German
+  "literatur",
+  "literaturverzeichnis",
+  "literaturangaben",
+  "zitierte literatur",
+  "verwendete literatur",
+  "quellen- und literaturverzeichnis",
+  "bibliographie",
+  // French
+  "références",
+  "références bibliographiques",
+  "bibliographie",
+  "ouvrages cités",
+  // Spanish
+  "referencias",
+  "referencias bibliográficas",
+  "bibliografía",
+  "bibliografía citada",
+  "literatura citada",
+  "obras citadas",
+  // Portuguese
+  "referências",
+  "referências bibliográficas",
+  "bibliografia",
+  // Italian
+  "riferimenti bibliografici",
+  // Dutch
+  "literatuur",
+  "literatuurlijst",
+  // Polish
+  "piśmiennictwo",
+  // Chinese, Japanese, Korean
+  "参考文献",
+  "參考文獻",
+  "引用文献",
+  "참고문헌",
+  "참고 문헌",
+];
+
+/**
+ * Patterns to identify the start of a reference section
+ * Tested against line text after stripping section numbers and running
+ * `normalizeHeadingText`.
+ */
+export const REFERENCE_SECTION_PATTERN = headingPattern(REFERENCE_HEADINGS);
 
 /**
  * Patterns that indicate the end of references (next section)
  * These sections typically follow references in academic papers
  */
-export const POST_REFERENCE_SECTION_PATTERN =
-  /^(?:appendix(?:\s+[a-z0-9]{1,3}\.?)?|appendices|supplementary(?:\s+(?:materials?|information|data))?|supplemental|acknowledgements?|acknowledgments?|author\s+contributions?|conflicts?\s+of\s+interest|competing\s+interests?|data\s+availability|code\s+availability|contents|funding|author\s+information|additional\s+information|extended\s+data|supporting\s+information|content)$/i;
+export const POST_REFERENCE_SECTION_PATTERN = headingPattern(
+  [
+    // English
+    "appendix",
+    "appendices",
+    "supplementary",
+    "supplementary materials",
+    "supplementary material",
+    "supplementary information",
+    "supplementary data",
+    "supplemental",
+    "acknowledgements",
+    "acknowledgement",
+    "acknowledgments",
+    "acknowledgment",
+    "author contributions",
+    "author contribution",
+    "conflict of interest",
+    "conflicts of interest",
+    "competing interest",
+    "competing interests",
+    "data availability",
+    "code availability",
+    "contents",
+    "content",
+    "funding",
+    "author information",
+    "additional information",
+    "extended data",
+    "supporting information",
+    // German
+    "anhang",
+    "danksagung",
+    // French
+    "annexe",
+    "annexes",
+    "remerciements",
+    // Spanish, Portuguese
+    "anexo",
+    "anexos",
+    "apéndice",
+    "apêndice",
+    "agradecimientos",
+    "agradecimentos",
+    // Russian
+    "приложение",
+    "приложения",
+    // Chinese
+    "附录",
+    "附錄",
+  ],
+  // "Appendix A", "Anhang 2", "Annexe B."
+  "(?:\\s+[a-z0-9]{1,3}\\.?)?",
+);
 
 // ============================================
 // Reference Format Detection

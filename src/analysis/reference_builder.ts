@@ -102,9 +102,6 @@ const EMPTY_RESULT: ReferenceIndex = {
   sectionEnd: null,
 };
 
-const OUTLINE_REFERENCE_PATTERN =
-  /^(?:\d+\.?\s+)?(?:references?|bibliography|works\s+cited|citations?|literature\s+cited|cited\s+literature|bibliographical\s+references|参考文献|參考文獻)$/i;
-
 const NUMERIC_ENTRY_PATTERNS = [
   { name: "numbered-bracket", pattern: /^\s*\[(\d{0,3})\]\s*/ },
   { name: "numbered-paren", pattern: /^\s*\((\d{0,3})\)\s*/ },
@@ -226,7 +223,7 @@ function findReferenceSectionFromOutline(
   const referenceEnd = findReferenceSectionEnd(
     pageData,
     referenceStart,
-    docMetrics.lineHeight,
+    docMetrics.fontSize,
     docMetrics.marginBottom,
     docMetrics.headerHeight,
     docMetrics.footerHeight,
@@ -257,9 +254,10 @@ function findOutlineReferenceEntry(items: OutlineItem[]): OutlineItem | null {
     if (item.top === 0) continue;
     const stripped = normalizeHeadingText(foldFullWidth(item.title || "").trim())
       .replace(SECTION_NUMBER_STRIP, "")
-      .trim();
+      .trim()
+      .toLowerCase();
 
-    if (OUTLINE_REFERENCE_PATTERN.test(stripped)) return item;
+    if (REFERENCE_SECTION_PATTERN.test(stripped)) return item;
 
     if (item.children?.length) {
       const child = findOutlineReferenceEntry(item.children);
@@ -343,7 +341,7 @@ function findReferenceSectionByHeading(
   const referenceEnd = findReferenceSectionEnd(
     pageData,
     referenceStart,
-    docMetrics.lineHeight,
+    docMetrics.fontSize,
     docMetrics.marginBottom,
     docMetrics.headerHeight,
     docMetrics.footerHeight,
@@ -442,7 +440,7 @@ function findReferenceSectionByBackwardProbe(
   const referenceEnd = findReferenceSectionEnd(
     pageData,
     referenceStart,
-    docMetrics.lineHeight,
+    docMetrics.fontSize,
     docMetrics.marginBottom,
     docMetrics.headerHeight,
     docMetrics.footerHeight,

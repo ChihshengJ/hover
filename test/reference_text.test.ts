@@ -9,9 +9,11 @@ import { describe, expect, test } from "bun:test";
 import {
   POST_REFERENCE_SECTION_PATTERN,
   REFERENCE_SECTION_PATTERN,
+} from "../src/analysis/lexicon.js";
+import {
   foldFullWidth,
   normalizeHeadingText,
-} from "../src/analysis/lexicon.js";
+} from "../src/analysis/lexicon_i18n.js";
 import {
   type CharRecord,
   groupCharsIntoRuns,

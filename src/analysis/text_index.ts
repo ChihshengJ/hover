@@ -4,7 +4,7 @@
  *
  */
 
-import { foldFullWidth } from "./lexicon.js";
+import { foldFullWidth } from "./lexicon_i18n.js";
 
 /** A glyph run inside a line. */
 export interface TextItem {

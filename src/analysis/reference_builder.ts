@@ -91,9 +91,8 @@ import {
   SECTION_NUMBER_STRIP,
   POST_REFERENCE_SECTION_PATTERN,
   AUTHOR_YEAR_BLOCKS,
-  foldFullWidth,
-  normalizeHeadingText,
 } from "./lexicon.js";
+import { foldFullWidth, normalizeHeadingText } from "./lexicon_i18n.js";
 
 const EMPTY_RESULT: ReferenceIndex = {
   anchors: [],

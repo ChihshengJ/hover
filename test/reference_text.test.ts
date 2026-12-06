@@ -50,6 +50,23 @@ describe("reference headings", () => {
     expect(isHeading("References to prior work")).toBe(false);
   });
 
+  test("headings in other languages, with or without their accents", () => {
+    expect(isHeading("Literatur\r")).toBe(true);
+    expect(isHeading("Références")).toBe(true);
+    expect(isHeading("Bibliographie")).toBe(true);
+    expect(isHeading("REFERENCIAS BIBLIOGRAFICAS")).toBe(true);
+    expect(isHeading("Referencias bibliográficas")).toBe(true);
+    expect(isHeading("REFERÊNCIAS")).toBe(true);
+    expect(isHeading("참 고 문 헌")).toBe(true);
+  });
+
+  test("names that also head body sections are not reference headings", () => {
+    expect(isHeading("Sources")).toBe(false);
+    expect(isHeading("Literatura")).toBe(false);
+    expect(isHeading("Literaturübersicht")).toBe(false);
+    expect(isHeading("СПИСОК ЛИТЕРАТУРЫ | REFERENCES")).toBe(false);
+  });
+
   test("the headings that end a reference list", () => {
     const ends = (line: string) =>
       POST_REFERENCE_SECTION_PATTERN.test(
@@ -60,6 +77,11 @@ describe("reference headings", () => {
     expect(ends("Appendix 2:")).toBe(true);
     expect(ends("Supplementary Materials")).toBe(true);
     expect(ends("Appendix A: Average Results for Each Condition")).toBe(false);
+    expect(ends("Anhang 2")).toBe(true);
+    expect(ends("ANNEXE B.")).toBe(true);
+    expect(ends("Apêndice")).toBe(true);
+    expect(ends("Agradecimientos")).toBe(true);
+    expect(ends("ПРИЛОЖЕНИЕ")).toBe(true);
   });
 });
 

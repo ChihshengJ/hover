@@ -1,4 +1,9 @@
-import { COMMON_SECTION_NAMES, SECTION_NUMBER_STRIP } from "./lexicon.js";
+import {
+  COMMON_SECTION_NAMES,
+  REFERENCE_SECTION_PATTERN,
+  SECTION_NUMBER_STRIP,
+  normalizeHeadingText,
+} from "./lexicon.js";
 import { FontStyle } from "./text_index.js";
 import type { DocumentTextIndex, TextLine } from "./text_index.js";
 
@@ -909,12 +914,11 @@ function buildOutlineTree(
 }
 
 function purgeReferenceChildren(outline: OutlineItem[]): OutlineItem[] {
-  const REFERENCE_PATTERN =
-    /^(?:\d+\.?\s+)?(?:references?|bibliography|works cited|citations?)$/i;
-
   function processNode(node: OutlineItem) {
-    const titleToCheck = node.title.replace(SECTION_NUMBER_STRIP, "").trim();
-    if (REFERENCE_PATTERN.test(titleToCheck)) {
+    const titleToCheck = normalizeHeadingText(
+      node.title.replace(SECTION_NUMBER_STRIP, "").trim(),
+    ).toLowerCase();
+    if (REFERENCE_SECTION_PATTERN.test(titleToCheck)) {
       node.children = [];
       return;
     }

@@ -1,3 +1,5 @@
+import { headingsInOtherLanguages, stripAccents } from "./lexicon_i18n.js";
+
 export const CitationFlags = Object.freeze({
   NONE: 0,
   NATIVE_CONFIRMED: 1 << 0, // Overlapped with native PDF annotation
@@ -320,116 +322,8 @@ export const COMMON_SECTION_NAMES = new Set([
   "treaties",
   "conventions",
 
-  // === Chinese (Simplified) ===
-  "摘要",
-  "引言",
-  "导论",
-  "绪论",
-  "前言",
-  "概述",
-  "概要",
-  "背景",
-  "研究背景",
-  "方法",
-  "研究方法",
-  "方法论",
-  "材料",
-  "材料与方法",
-  "材料和方法",
-  "实验",
-  "实验方法",
-  "实验设计",
-  "实验结果",
-  "实验部分",
-  "试验",
-  "结果",
-  "研究结果",
-  "结果与讨论",
-  "结果与分析",
-  "分析",
-  "数据分析",
-  "讨论",
-  "讨论与分析",
-  "结论",
-  "结论与展望",
-  "总结",
-  "小结",
-  "结语",
-  "参考文献",
-  "参考资料",
-  "文献",
-  "引用文献",
-  "致谢",
-  "鸣谢",
-  "附录",
-  "补充材料",
-  "文献综述",
-  "研究综述",
-  "国内外研究现状",
-  "理论框架",
-  "理论基础",
-  "理论分析",
-  "模型",
-  "模型构建",
-  "算法",
-  "算法设计",
-  "系统设计",
-  "系统架构",
-  "研究设计",
-  "研究问题",
-  "研究假设",
-  "假设",
-  "假说",
-  "数据收集",
-  "数据来源",
-  "样本",
-  "样本选择",
-  "案例分析",
-  "案例研究",
-  "实证分析",
-  "实证研究",
-  "定性分析",
-  "定量分析",
-  "统计分析",
-  "回归分析",
-  "相关工作",
-  "相关研究",
-  "研究现状",
-  "国内外现状",
-  "局限性",
-  "研究局限",
-  "不足",
-  "未来工作",
-  "未来研究",
-  "展望",
-  "研究展望",
-  "建议",
-  "对策建议",
-  "政策建议",
-  "启示",
-  "意义",
-  "研究意义",
-  "贡献",
-  "创新点",
-
-  // === Chinese (Traditional) - common variants ===
-  "緒論",
-  "導論",
-  "實驗",
-  "結果",
-  "結論",
-  "討論",
-  "參考文獻",
-  "致謝",
-  "附錄",
-  "文獻綜述",
-  "理論框架",
-  "研究設計",
-  "數據分析",
-  "統計分析",
-  "實證分析",
-  "案例研究",
-  "貢獻",
+  // Section names in other languages
+  ...headingsInOtherLanguages("sections"),
 ]);
 
 /**
@@ -439,48 +333,90 @@ export const COMMON_SECTION_NAMES = new Set([
 export const SECTION_NUMBER_STRIP =
   /^(?:\d+(?:\.\d+)*\.?\s+|\(\d+\)\s*|[A-Z]\.(?:\d+(?:\.\d+)*\.?)?\s+|\([A-Za-z]\)\s*|[IVXLCDM]+\.\s+|\([IVXLCDM]+\)\s*)/;
 
-/**
- * Full-width ASCII forms (U+FF01–U+FF5E: "［１］", "Ｌｉｕ", "３－７") as plain
- * ASCII, and the ideographic space as a space. CJK typesetting sets Latin text,
- * digits and brackets this way, which no pattern here (`\d`, `\[`, `[A-Z]`)
- * matches. One code unit in, one out, so character offsets stay valid.
- */
-export function foldFullWidth(text: string): string {
-  if (!/[\uff01-\uff5e\u3000]/.test(text)) return text;
-  return text.replace(/[\uff01-\uff5e\u3000]/g, (c) =>
-    c === "\u3000" ? " " : String.fromCharCode(c.charCodeAt(0) - 0xfee0),
-  );
-}
-
 // ============================================
 // Reference Section Detection
 // ============================================
 
 /**
- * A heading line as the reference-section patterns expect it: the space that
- * CJK typesetting puts between the characters of a heading ("参 考 文 献") is
- * closed up, and a trailing colon ("参考文献：", "References:") is dropped.
- * Run it after `foldFullWidth`, so a full-width colon is already ASCII.
+ * A pattern matching a whole heading that is one of `names`, as
+ * `normalizeHeadingText` leaves it: case and accents ignored, any run of
+ * spaces matching any other. `suffix` is pattern source appended to the
+ * alternatives ("Appendix A").
  */
-export function normalizeHeadingText(text: string): string {
-  return text
-    .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, "")
-    .replace(/\s*:\s*$/, "");
+function headingPattern(names: readonly string[], suffix = ""): RegExp {
+  const alternatives = names
+    .map((name) =>
+      stripAccents(name.toLowerCase())
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        .replace(/\s+/g, "\\s*"),
+    )
+    .join("|");
+  return new RegExp(`^(?:${alternatives})${suffix}$`, "i");
 }
 
 /**
- * Patterns to identify the start of a reference section
- * Tested against line text after stripping section numbers
+ * English headings that open a reference list; other languages are in
+ * `lexicon_i18n.ts`.
  */
-export const REFERENCE_SECTION_PATTERN =
-  /^(?:references?|references\s+and\s+notes|bibliography|works\s+cited|citations|literature\s+cited|cited\s+literature|bibliographical\s+references|参考文献|參考文獻)$/i;
+const REFERENCE_HEADINGS = [
+  "references",
+  "reference",
+  "references and notes",
+  "bibliography",
+  "works cited",
+  "citations",
+  "literature cited",
+  "cited literature",
+  "bibliographical references",
+  ...headingsInOtherLanguages("references"),
+];
+
+/**
+ * Patterns to identify the start of a reference section
+ * Tested against line text after stripping section numbers and running
+ * `normalizeHeadingText`.
+ */
+export const REFERENCE_SECTION_PATTERN = headingPattern(REFERENCE_HEADINGS);
 
 /**
  * Patterns that indicate the end of references (next section)
- * These sections typically follow references in academic papers
+ * These sections typically follow references in academic papers; the names
+ * in other languages are in `lexicon_i18n.ts`.
  */
-export const POST_REFERENCE_SECTION_PATTERN =
-  /^(?:appendix(?:\s+[a-z0-9]{1,3}\.?)?|appendices|supplementary(?:\s+(?:materials?|information|data))?|supplemental|acknowledgements?|acknowledgments?|author\s+contributions?|conflicts?\s+of\s+interest|competing\s+interests?|data\s+availability|code\s+availability|contents|funding|author\s+information|additional\s+information|extended\s+data|supporting\s+information|content)$/i;
+export const POST_REFERENCE_SECTION_PATTERN = headingPattern(
+  [
+    "appendix",
+    "appendices",
+    "supplementary",
+    "supplementary materials",
+    "supplementary material",
+    "supplementary information",
+    "supplementary data",
+    "supplemental",
+    "acknowledgements",
+    "acknowledgement",
+    "acknowledgments",
+    "acknowledgment",
+    "author contributions",
+    "author contribution",
+    "conflict of interest",
+    "conflicts of interest",
+    "competing interest",
+    "competing interests",
+    "data availability",
+    "code availability",
+    "contents",
+    "content",
+    "funding",
+    "author information",
+    "additional information",
+    "extended data",
+    "supporting information",
+    ...headingsInOtherLanguages("endOfReferences"),
+  ],
+  // "Appendix A", "Anhang 2", "Annexe B."
+  "(?:\\s+[a-z0-9]{1,3}\\.?)?",
+);
 
 // ============================================
 // Reference Format Detection

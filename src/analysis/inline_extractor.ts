@@ -109,8 +109,8 @@ import {
   parseCitationChunk,
   cloneRegex,
   AUTHOR_YEAR_BLOCKS,
-  foldFullWidth,
 } from "./lexicon.js";
+import { foldFullWidth } from "./lexicon_i18n.js";
 
 function escapeForRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -1,3 +1,5 @@
+import { headingsInOtherLanguages, stripAccents } from "./lexicon_i18n.js";
+
 export const CitationFlags = Object.freeze({
   NONE: 0,
   NATIVE_CONFIRMED: 1 << 0, // Overlapped with native PDF annotation
@@ -320,116 +322,8 @@ export const COMMON_SECTION_NAMES = new Set([
   "treaties",
   "conventions",
 
-  // === Chinese (Simplified) ===
-  "摘要",
-  "引言",
-  "导论",
-  "绪论",
-  "前言",
-  "概述",
-  "概要",
-  "背景",
-  "研究背景",
-  "方法",
-  "研究方法",
-  "方法论",
-  "材料",
-  "材料与方法",
-  "材料和方法",
-  "实验",
-  "实验方法",
-  "实验设计",
-  "实验结果",
-  "实验部分",
-  "试验",
-  "结果",
-  "研究结果",
-  "结果与讨论",
-  "结果与分析",
-  "分析",
-  "数据分析",
-  "讨论",
-  "讨论与分析",
-  "结论",
-  "结论与展望",
-  "总结",
-  "小结",
-  "结语",
-  "参考文献",
-  "参考资料",
-  "文献",
-  "引用文献",
-  "致谢",
-  "鸣谢",
-  "附录",
-  "补充材料",
-  "文献综述",
-  "研究综述",
-  "国内外研究现状",
-  "理论框架",
-  "理论基础",
-  "理论分析",
-  "模型",
-  "模型构建",
-  "算法",
-  "算法设计",
-  "系统设计",
-  "系统架构",
-  "研究设计",
-  "研究问题",
-  "研究假设",
-  "假设",
-  "假说",
-  "数据收集",
-  "数据来源",
-  "样本",
-  "样本选择",
-  "案例分析",
-  "案例研究",
-  "实证分析",
-  "实证研究",
-  "定性分析",
-  "定量分析",
-  "统计分析",
-  "回归分析",
-  "相关工作",
-  "相关研究",
-  "研究现状",
-  "国内外现状",
-  "局限性",
-  "研究局限",
-  "不足",
-  "未来工作",
-  "未来研究",
-  "展望",
-  "研究展望",
-  "建议",
-  "对策建议",
-  "政策建议",
-  "启示",
-  "意义",
-  "研究意义",
-  "贡献",
-  "创新点",
-
-  // === Chinese (Traditional) - common variants ===
-  "緒論",
-  "導論",
-  "實驗",
-  "結果",
-  "結論",
-  "討論",
-  "參考文獻",
-  "致謝",
-  "附錄",
-  "文獻綜述",
-  "理論框架",
-  "研究設計",
-  "數據分析",
-  "統計分析",
-  "實證分析",
-  "案例研究",
-  "貢獻",
+  // Section names in other languages
+  ...headingsInOtherLanguages("sections"),
 ]);
 
 /**
@@ -439,45 +333,9 @@ export const COMMON_SECTION_NAMES = new Set([
 export const SECTION_NUMBER_STRIP =
   /^(?:\d+(?:\.\d+)*\.?\s+|\(\d+\)\s*|[A-Z]\.(?:\d+(?:\.\d+)*\.?)?\s+|\([A-Za-z]\)\s*|[IVXLCDM]+\.\s+|\([IVXLCDM]+\)\s*)/;
 
-/**
- * Full-width ASCII forms (U+FF01–U+FF5E: "［１］", "Ｌｉｕ", "３－７") as plain
- * ASCII, and the ideographic space as a space. CJK typesetting sets Latin text,
- * digits and brackets this way, which no pattern here (`\d`, `\[`, `[A-Z]`)
- * matches. One code unit in, one out, so character offsets stay valid.
- */
-export function foldFullWidth(text: string): string {
-  if (!/[\uff01-\uff5e\u3000]/.test(text)) return text;
-  return text.replace(/[\uff01-\uff5e\u3000]/g, (c) =>
-    c === "\u3000" ? " " : String.fromCharCode(c.charCodeAt(0) - 0xfee0),
-  );
-}
-
 // ============================================
 // Reference Section Detection
 // ============================================
-
-/**
- * A heading line as the reference-section patterns expect it: the space that
- * CJK typesetting puts between the characters of a heading ("参 考 文 献",
- * "참 고 문 헌") is closed up, a trailing colon ("参考文献：", "References:") is
- * dropped, and accents are removed, so "REFERENCIAS BIBLIOGRAFICAS" printed
- * without them still matches. Run it after `foldFullWidth`, so a full-width
- * colon is already ASCII. Not for text whose offsets matter: removing an
- * accent can shorten it.
- */
-export function normalizeHeadingText(text: string): string {
-  return stripAccents(
-    text
-      .replace(/(?<=[\u3400-\u9fff\uac00-\ud7af])\s+(?=[\u3400-\u9fff\uac00-\ud7af])/g, "")
-      .replace(/\s*:\s*$/, ""),
-  );
-}
-
-/** Combining marks removed ("Références" → "References"); Hangul and kana recomposed. */
-function stripAccents(text: string): string {
-  if (/^[\x00-\x7f]*$/.test(text)) return text;
-  return text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
-}
 
 /**
  * A pattern matching a whole heading that is one of `names`, as
@@ -497,15 +355,10 @@ function headingPattern(names: readonly string[], suffix = ""): RegExp {
 }
 
 /**
- * Headings that open a reference list, in the languages hover reads. Only
- * names that head nothing else: "Sources", "Quellen" and "Literatura"
- * (Spanish, Portuguese, Polish) can also head a section of the body, so they
- * are left out. Russian is left out for now: Problemy Endokrinologii draws
- * its heading after the entries under it, and the backward probe finds those
- * lists better than the heading does.
+ * English headings that open a reference list; other languages are in
+ * `lexicon_i18n.ts`.
  */
 const REFERENCE_HEADINGS = [
-  // English
   "references",
   "reference",
   "references and notes",
@@ -515,43 +368,7 @@ const REFERENCE_HEADINGS = [
   "literature cited",
   "cited literature",
   "bibliographical references",
-  // German
-  "literatur",
-  "literaturverzeichnis",
-  "literaturangaben",
-  "zitierte literatur",
-  "verwendete literatur",
-  "quellen- und literaturverzeichnis",
-  "bibliographie",
-  // French
-  "références",
-  "références bibliographiques",
-  "bibliographie",
-  "ouvrages cités",
-  // Spanish
-  "referencias",
-  "referencias bibliográficas",
-  "bibliografía",
-  "bibliografía citada",
-  "literatura citada",
-  "obras citadas",
-  // Portuguese
-  "referências",
-  "referências bibliográficas",
-  "bibliografia",
-  // Italian
-  "riferimenti bibliografici",
-  // Dutch
-  "literatuur",
-  "literatuurlijst",
-  // Polish
-  "piśmiennictwo",
-  // Chinese, Japanese, Korean
-  "参考文献",
-  "參考文獻",
-  "引用文献",
-  "참고문헌",
-  "참고 문헌",
+  ...headingsInOtherLanguages("references"),
 ];
 
 /**
@@ -563,11 +380,11 @@ export const REFERENCE_SECTION_PATTERN = headingPattern(REFERENCE_HEADINGS);
 
 /**
  * Patterns that indicate the end of references (next section)
- * These sections typically follow references in academic papers
+ * These sections typically follow references in academic papers; the names
+ * in other languages are in `lexicon_i18n.ts`.
  */
 export const POST_REFERENCE_SECTION_PATTERN = headingPattern(
   [
-    // English
     "appendix",
     "appendices",
     "supplementary",
@@ -595,26 +412,7 @@ export const POST_REFERENCE_SECTION_PATTERN = headingPattern(
     "additional information",
     "extended data",
     "supporting information",
-    // German
-    "anhang",
-    "danksagung",
-    // French
-    "annexe",
-    "annexes",
-    "remerciements",
-    // Spanish, Portuguese
-    "anexo",
-    "anexos",
-    "apéndice",
-    "apêndice",
-    "agradecimientos",
-    "agradecimentos",
-    // Russian
-    "приложение",
-    "приложения",
-    // Chinese
-    "附录",
-    "附錄",
+    ...headingsInOtherLanguages("endOfReferences"),
   ],
   // "Appendix A", "Anhang 2", "Annexe B."
   "(?:\\s+[a-z0-9]{1,3}\\.?)?",

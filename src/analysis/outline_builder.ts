@@ -2,8 +2,8 @@ import {
   COMMON_SECTION_NAMES,
   REFERENCE_SECTION_PATTERN,
   SECTION_NUMBER_STRIP,
-  normalizeHeadingText,
 } from "./lexicon.js";
+import { normalizeHeadingText } from "./lexicon_i18n.js";
 import { FontStyle } from "./text_index.js";
 import type { DocumentTextIndex, TextLine } from "./text_index.js";
 

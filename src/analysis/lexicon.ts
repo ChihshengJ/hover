@@ -423,6 +423,24 @@ export const POST_REFERENCE_SECTION_PATTERN = headingPattern(
 // ============================================
 
 /**
+ * Letters of the CJK scripts, as a character-class body for `u` patterns:
+ * Han (with 々), kana and Hangul. None of them has capitals.
+ */
+export const CJK_LETTER =
+  "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+
+/**
+ * A name as a word on its own, the way an author line sets it: in the
+ * alphabet a capitalised word ("SILVA", "Novak", "Silva-Novak"); in a CJK
+ * script, which has no capitals, 1–4 letters ("张三", or "五" when a
+ * two-letter name is spaced out as "王 五").
+ */
+export const NAME_WORD = new RegExp(
+  `(?:^|[-\u2010])\\p{Lu}[\\p{L}'\u2019.\\-]*$|^[${CJK_LETTER}]{1,4}$`,
+  "u",
+);
+
+/**
  * Reference numbering formats - order matters for priority
  * Each pattern should match at the START of a reference entry
  */
@@ -436,8 +454,9 @@ export const REFERENCE_FORMAT_PATTERNS = {
   // 1. Author, Title...
   "numbered-dot": /^\s*(\d+)\.\s+/,
 
-  // 1 Author, Title... (no punctuation, just number + space)
-  "numbered-plain": /^\s*(\d+)\s+(?=[A-Z])/,
+  // 1 Author, Title... (no punctuation, just number + space); the entry may
+  // start with a CJK name ("1 张三, 李四") as well as a capital letter
+  "numbered-plain": new RegExp(`^\\s*(\\d+)\\s+(?=[A-Z${CJK_LETTER}])`, "u"),
 
   "numbered-abbr": /^\s*\[([A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?)\]/,
 };
@@ -459,30 +478,45 @@ export const YEAR_PATTERN = /\b(19|20)\d{2}[a-z]?\b/;
 // ============================================
 
 /**
- * Unicode-aware dash pattern for ranges
- * Matches: - (hyphen), – (en-dash), — (em-dash)
+ * What may join the two ends of a numeric citation range: hyphen, en dash,
+ * em dash, tilde ("[10~12]", common in Chinese papers) and the wave dash
+ * U+301C (Japanese). A full-width tilde is already ASCII by the time
+ * these patterns run (`foldFullWidth`). The one place to add a dash: every
+ * numeric citation pattern below is built from it.
  */
-export const DASH_PATTERN = /[-–—]/;
+const RANGE_DASH = "[-–—~〜]";
+
+/** One citation number or range: "7", "7-9", "10~12". */
+const NUM_ITEM = `\\d+(?:\\s*${RANGE_DASH}\\s*\\d+)?`;
+
+/** A list of `NUM_ITEM`s joined by `sep` (a regex source). */
+const numList = (sep: string) => `${NUM_ITEM}(?:\\s*${sep}\\s*${NUM_ITEM})*`;
+
+/** Splits one list item into the two ends of its range. */
+const RANGE_ENDS = new RegExp(`^(\\d+)\\s*${RANGE_DASH}\\s*(\\d+)$`);
+
+/** Widest range a citation may expand to. */
+const MAX_RANGE_SPAN = 30;
 
 /**
  * Numeric citation patterns found in paper body
- * Updated with proper Unicode dash support
  */
 export const INLINE_CITATION_PATTERNS = {
   /**
    * Bracket citations: [1], [1,2,3], [1-5], [1-3, 5, 7-9]
    * Captures the inner content for parsing
-   * Uses Unicode-aware dash matching
    */
-  numericBracket:
-    /\[(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–—]\s*\d+)?)*)\]/g,
+  numericBracket: new RegExp(`\\[(${numList("[,;]")})\\]`, "g"),
 
   /**
-   * Inter-bracket range: [17]-[19], [17]–[19], [17]—[19]
+   * Inter-bracket range: [17]-[19], [17]–[19], [17]~[19]
    * Matches range notation where each number is in its own bracket
    * Captures: group 1 = start number, group 2 = end number
    */
-  interBracketRange: /\[(\d+)\]\s*[-–—]\s*\[(\d+)\]/g,
+  interBracketRange: new RegExp(
+    `\\[(\\d+)\\]\\s*${RANGE_DASH}\\s*\\[(\\d+)\\]`,
+    "g",
+  ),
 
   /**
    * Abbreviated citations: [YYZS+23], [CHA21], [CHAN+21, ZZYD+24],
@@ -492,19 +526,12 @@ export const INLINE_CITATION_PATTERNS = {
     /\[([A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?(?:\s*[,;]\s*[A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?)*)\]/g,
 
   /**
-   * Superscript number pattern (for validation after font-size detection)
-   * Actual superscript detection uses font metrics, this is for text validation
-   */
-  superscriptDigits: /^\d+$/,
-
-  /**
    * Superscript citation pattern - matches single numbers, comma-separated lists,
    * and ranges that appear in superscript citation slices.
-   * Examples: "1", "1,2,3", "1-3", "1,2-5,7", "1–3"
+   * Examples: "1", "1,2,3", "1-3", "1,2-5,7", "1–3", "6~8"
    * Applied AFTER stripping trailing punctuation/whitespace from slice content.
    */
-  superscriptCitation:
-    /^\d+(?:\s*[-\u2013\u2014]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-\u2013\u2014]\s*\d+)?)*$/,
+  superscriptCitation: new RegExp(`^${numList(",")}$`),
 };
 
 // ============================================
@@ -596,10 +623,10 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   twoAuthorsExternal: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s*` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s*` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -616,12 +643,12 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   threeAuthorsExternal: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `,\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -638,13 +665,13 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   threeAuthorsInternal: {
     pattern: new RegExp(
       `\\((?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `,\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -661,11 +688,11 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   twoAuthorsInternal: {
     pattern: new RegExp(
       `\\((?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -681,8 +708,8 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   authorThenYear: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname}${AUTHOR_YEAR_BLOCKS.etAl}?)` +
-      `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) =>
@@ -701,12 +728,13 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   parenAuthorYear: {
     pattern: new RegExp(
       `\\((?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname}${AUTHOR_YEAR_BLOCKS.etAl}?)` +
-      `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname}${AUTHOR_YEAR_BLOCKS.etAl}?)` +
+        `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
-    extractAuthor: (match: RegExpMatchArray) => match[1].replace(/\s+et\s+al\.?/i, "").trim(),
+    extractAuthor: (match: RegExpMatchArray) =>
+      match[1].replace(/\s+et\s+al\.?/i, "").trim(),
     extractYears: (match: RegExpMatchArray) => parseYearsFromString(match[2]),
     isTwoAuthor: false,
   },
@@ -718,11 +746,11 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   commaAuthorEtAlExternal: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `${AUTHOR_YEAR_BLOCKS.etAl}` +
-      `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `,\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `${AUTHOR_YEAR_BLOCKS.etAl}` +
+        `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -738,34 +766,34 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
  */
 export const PARENTHETICAL_CITATION_BLOCK = new RegExp(
   `\\(` +
-  `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-  // First citation chunk (required)
-  `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `(?:` +
-  `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `)?` +
-  `${AUTHOR_YEAR_BLOCKS.etAl}?` +
-  `\\s*,?\\s*` +
-  `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
-  `${AUTHOR_YEAR_BLOCKS.pages}` +
-  // Additional semicolon-separated citations (zero or more)
-  `(?:` +
-  `\\s*;\\s*` +
-  `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `(?:` +
-  `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `)?` +
-  `${AUTHOR_YEAR_BLOCKS.etAl}?` +
-  `\\s*,?\\s*` +
-  `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
-  `${AUTHOR_YEAR_BLOCKS.pages}` +
-  `)*` +
-  `(?:\\s*${AUTHOR_YEAR_BLOCKS.postfixPhrases})?` +
-  `\\)`,
+    `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
+    // First citation chunk (required)
+    `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `(?:` +
+    `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `)?` +
+    `${AUTHOR_YEAR_BLOCKS.etAl}?` +
+    `\\s*,?\\s*` +
+    `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
+    `${AUTHOR_YEAR_BLOCKS.pages}` +
+    // Additional semicolon-separated citations (zero or more)
+    `(?:` +
+    `\\s*;\\s*` +
+    `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `(?:` +
+    `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `)?` +
+    `${AUTHOR_YEAR_BLOCKS.etAl}?` +
+    `\\s*,?\\s*` +
+    `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
+    `${AUTHOR_YEAR_BLOCKS.pages}` +
+    `)*` +
+    `(?:\\s*${AUTHOR_YEAR_BLOCKS.postfixPhrases})?` +
+    `\\)`,
   "gu",
 );
 
@@ -789,25 +817,25 @@ export const CITATION_CHUNK_SPLITTER = /\s*;\s*/;
  */
 export const CITATION_CHUNK_PARSER = new RegExp(
   `^\\s*` +
-  `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-  // Author part - capture the whole thing and components
-  `(` +
-  `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `(?:` +
-  // Three-author form: Author1, Author2, and Author3
-  `,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname}),?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  // Two-author form: Author1 and Author2
-  `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  // Comma-separated second author: Author1, Author2 (typically followed by et al.)
-  `|,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `)?` +
-  `${AUTHOR_YEAR_BLOCKS.etAl}?` +
-  `)` +
-  `\\s*,?\\s*` +
-  // Years
-  `(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-  `${AUTHOR_YEAR_BLOCKS.pages}` +
-  `\\s*$`,
+    `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
+    // Author part - capture the whole thing and components
+    `(` +
+    `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `(?:` +
+    // Three-author form: Author1, Author2, and Author3
+    `,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname}),?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    // Two-author form: Author1 and Author2
+    `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    // Comma-separated second author: Author1, Author2 (typically followed by et al.)
+    `|,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `)?` +
+    `${AUTHOR_YEAR_BLOCKS.etAl}?` +
+    `)` +
+    `\\s*,?\\s*` +
+    // Years
+    `(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+    `${AUTHOR_YEAR_BLOCKS.pages}` +
+    `\\s*$`,
   "u",
 );
 
@@ -923,12 +951,6 @@ export function parseParentheticalBlock(block: string): ParsedCitationChunk[] {
 // ============================================
 // Cross-Reference Patterns (In-text)
 // ============================================
-
-/**
- * Pattern to parse numeric indices from bracket citation content
- * Handles: "1", "1,2,3", "1-5", "1-3, 5, 7-9"
- */
-export const NUMERIC_INDEX_RANGE_PATTERN = /(\d+)\s*[-–—]\s*(\d+)/;
 
 /**
  * Patterns for detecting in-text cross-references (Figure X, Table Y, etc.)
@@ -1088,6 +1110,18 @@ export const REFERENCE_ENDING_PATTERNS = {
 // ============================================
 
 /**
+ * The indices a citation range stands for, start and end included; null when
+ * it is not a plausible range (reversed, empty, or wider than
+ * `MAX_RANGE_SPAN`).
+ */
+export function expandRange(start: number, end: number): number[] | null {
+  if (start >= end || end - start > MAX_RANGE_SPAN) return null;
+  const indices: number[] = [];
+  for (let i = start; i <= end; i++) indices.push(i);
+  return indices;
+}
+
+/**
  * Parse numeric indices from citation bracket content
  * Handles: "1", "1,2,3", "1-5", "1-3, 5, 7-9"
  *
@@ -1103,17 +1137,15 @@ export function parseNumericCitationContent(content: string): {
 
   for (const part of parts) {
     const trimmed = part.trim();
-    const rangeMatch = trimmed.match(NUMERIC_INDEX_RANGE_PATTERN);
+    const rangeMatch = trimmed.match(RANGE_ENDS);
 
     if (rangeMatch) {
       const start = parseInt(rangeMatch[1], 10);
       const end = parseInt(rangeMatch[2], 10);
-
-      ranges.push({ start, end });
-
-      // Sanity limit: max 30 refs in a range
-      for (let i = start; i <= Math.min(end, start + 30); i++) {
-        indices.push(i);
+      const expanded = expandRange(start, end);
+      if (expanded) {
+        ranges.push({ start, end });
+        indices.push(...expanded);
       }
     } else {
       const num = parseInt(trimmed, 10);

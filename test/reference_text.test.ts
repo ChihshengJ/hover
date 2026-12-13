@@ -1,14 +1,21 @@
 /**
  * The text rules the reference and citation finders depend on: full-width
  * forms folded to ASCII, heading lines normalised for the section patterns,
- * and glyphs set sideways kept apart from upright text.
+ * glyphs set sideways kept apart from upright text, and numeric citation
+ * ranges read the same whichever dash joins them.
  */
 
 import { describe, expect, test } from "bun:test";
 
 import {
+  INLINE_CITATION_PATTERNS,
+  NAME_WORD,
   POST_REFERENCE_SECTION_PATTERN,
+  REFERENCE_FORMAT_PATTERNS,
   REFERENCE_SECTION_PATTERN,
+  cloneRegex,
+  expandRange,
+  parseNumericCitationContent,
 } from "../src/analysis/lexicon.js";
 import {
   foldFullWidth,
@@ -87,6 +94,32 @@ describe("reference headings", () => {
   });
 });
 
+describe("reference entry numbers", () => {
+  test("a plain number starts an entry before a CJK name as well as a capital", () => {
+    const plain = REFERENCE_FORMAT_PATTERNS["numbered-plain"];
+    expect("1 张三, 李四, 王五. 柔性器件研究".match(plain)?.[1]).toBe("1");
+    expect("12 山田太郎. 高分子の研究".match(plain)?.[1]).toBe("12");
+    expect("3 김철수. 고분자 연구".match(plain)?.[1]).toBe("3");
+    expect("2 Smith, J.; Lee, K.".match(plain)?.[1]).toBe("2");
+    expect(plain.test("2021, 12(3), 45–67.")).toBe(false);
+    expect(plain.test("20年来的研究进展")).toBe(false);
+  });
+});
+
+describe("names before affiliation marks", () => {
+  test("a capitalised word, or a short CJK word, is a name", () => {
+    for (const word of ["SILVA", "Novak", "Silva-Novak", "O\u2019Brien", "张三", "五", "王小明", "김철수", "やまだ"]) {
+      expect(NAME_WORD.test(word)).toBe(true);
+    }
+  });
+
+  test("lower-case words, formulas and a run of CJK body text are not", () => {
+    for (const word of ["and", "al.", "C3N4", "近年来的研究进展"]) {
+      expect(NAME_WORD.test(word)).toBe(false);
+    }
+  });
+});
+
 describe("sideways glyphs", () => {
   test("a quarter turn either way is sideways; upright, upside down and unknown are not", () => {
     expect(isRotatedAngle(Math.PI / 2)).toBe(true);
@@ -113,5 +146,47 @@ describe("sideways glyphs", () => {
       ["ab", false],
       ["12", true],
     ]);
+  });
+});
+
+describe("numeric citation ranges", () => {
+  const bracket = (text: string) =>
+    [...text.matchAll(cloneRegex(INLINE_CITATION_PATTERNS.numericBracket))].map(
+      (m) => m[1],
+    );
+
+  test("every range dash is found, in brackets, between brackets and in superscripts", () => {
+    for (const dash of ["-", "\u2013", "\u2014", "~", "\u301c"]) {
+      expect(bracket(`text [10${dash}12], more`)).toEqual([`10${dash}12`]);
+      const between = [
+        ...`[17]${dash}[19]`.matchAll(
+          cloneRegex(INLINE_CITATION_PATTERNS.interBracketRange),
+        ),
+      ];
+      expect(between.map((m) => [m[1], m[2]])).toEqual([["17", "19"]]);
+      expect(INLINE_CITATION_PATTERNS.superscriptCitation.test(`1,6${dash}8`)).toBe(true);
+    }
+  });
+
+  test("a tilde range is split into its two ends", () => {
+    expect(parseNumericCitationContent("10~12")).toEqual({
+      indices: [10, 11, 12],
+      ranges: [{ start: 10, end: 12 }],
+    });
+    expect(parseNumericCitationContent("1, 6\u301c8; 15")).toEqual({
+      indices: [1, 6, 7, 8, 15],
+      ranges: [{ start: 6, end: 8 }],
+    });
+  });
+
+  test("reversed, empty and over-wide ranges expand to nothing", () => {
+    expect(expandRange(3, 5)).toEqual([3, 4, 5]);
+    expect(expandRange(5, 3)).toBeNull();
+    expect(expandRange(5, 5)).toBeNull();
+    expect(expandRange(1, 40)).toBeNull();
+    expect(parseNumericCitationContent("12-10, 4")).toEqual({
+      indices: [4],
+      ranges: [],
+    });
   });
 });

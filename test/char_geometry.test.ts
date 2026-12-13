@@ -145,6 +145,96 @@ describe("caretAt", () => {
     expect(caretAt(cols, 290, 105)?.char).toBe(4);
   });
 
+  test("a gap between lines stays in its column", () => {
+    // Two columns whose lines sit at different heights: the right column's
+    // band at y 105–115 holds the gap between the left column's lines.
+    const left = page([
+      { text: "left one", x: 50, y: 100 },
+      { text: "left two", x: 50, y: 112 },
+    ]);
+    const right = page([
+      { text: "right one", x: 300, y: 105 },
+      { text: "right two", x: 300, y: 117 },
+    ]);
+    const cols = buildPageGeometry({
+      ...left,
+      chars: [...left.chars, "\r", "\n", ...right.chars],
+      boxes: new Float32Array([
+        ...left.boxes,
+        NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN,
+        ...right.boxes,
+      ]),
+    });
+    const leftEnd = left.chars.length;
+    for (const y of [110.5, 111, 111.5]) {
+      expect(caretAt(cols, 62, y)!.char).toBeLessThan(leftEnd);
+    }
+    expect(caretAt(cols, 62, 110.5)!.char).toBe(2);
+    expect(caretAt(cols, 62, 111.5)!.char).toBe(12);
+  });
+
+  test("a rotated banner in the margin doesn't take the body's gaps", () => {
+    // One char per line, stacked down the margin, first in reading order.
+    const banner: number[] = [];
+    const bannerChars: string[] = [];
+    for (let k = 0; k < 10; k++) {
+      bannerChars.push("x", "\r", "\n");
+      banner.push(10, 80 + 6 * k, 20, 86 + 6 * k);
+      banner.push(NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN);
+    }
+    const body = page([
+      { text: "body one", x: 50, y: 100 },
+      { text: "body two", x: 50, y: 112 },
+    ]);
+    const g = buildPageGeometry({
+      ...body,
+      chars: [...bannerChars, ...body.chars],
+      boxes: new Float32Array([...banner, ...body.boxes]),
+    });
+    expect(caretAt(g, 62, 111)!.char).toBeGreaterThanOrEqual(bannerChars.length);
+  });
+
+  test("past a short last line, its half of the gap stays on it", () => {
+    const g = buildPageGeometry(
+      page([
+        { text: "a full paragraph line", x: 50, y: 100 },
+        { text: "end.", x: 50, y: 112 },
+        { text: "a new paragraph line", x: 50, y: 126 },
+      ]),
+    );
+    // "end." is chars 23–26; the gap is 122–126.
+    expect(caretAt(g, 150, 123)?.caret).toBe(27);
+    expect(caretAt(g, 150, 125)?.char).toBeGreaterThan(28);
+  });
+
+  test("a rotated banner doesn't take the space between paragraphs", () => {
+    const banner: number[] = [];
+    const bannerChars: string[] = [];
+    for (let k = 0; k < 20; k++) {
+      bannerChars.push("x", "\r", "\n");
+      banner.push(10, 80 + 6 * k, 20, 86 + 6 * k);
+      banner.push(NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN);
+    }
+    // Two paragraphs 30 pt apart, too far to be stacked; the banner, last in
+    // reading order, runs past both.
+    const body = page([
+      { text: "first paragraph", x: 50, y: 100 },
+      { text: "second paragraph", x: 50, y: 140 },
+    ]);
+    const g = buildPageGeometry({
+      ...body,
+      chars: [...body.chars, "\r", "\n", ...bannerChars],
+      boxes: new Float32Array([
+        ...body.boxes,
+        NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN,
+        ...banner,
+      ]),
+    });
+    for (let y = 110; y <= 140; y += 2) {
+      expect(caretAt(g, 80, y)!.char).toBeLessThan(body.chars.length);
+    }
+  });
+
   test("a page without boxes has no caret", () => {
     const empty = buildPageGeometry({
       chars: [" "],

@@ -23,6 +23,11 @@ export interface SelectionLine {
   top: number;
   right: number;
   bottom: number;
+  /**
+   * The area that hit-tests to this line (see `buildPageGeometry`): its box,
+   * grown to meet the lines stacked above and below it.
+   */
+  hit: { left: number; top: number; right: number; bottom: number };
 }
 
 export interface PageGeometry {
@@ -52,6 +57,14 @@ const MAX_JOIN_GAP = 3;
  */
 const MIN_BAND_OVERLAP = 0.3;
 
+/**
+ * How far below a line, in line heights, the next line in reading order may
+ * start and still count as stacked under it. Covers the space between
+ * paragraphs; a heading set well apart, or the top of the next column, is
+ * past it.
+ */
+const MAX_STACK_GAP = 1.5;
+
 const geometryCache = new WeakMap<PageCharLayout, PageGeometry>();
 
 /** Lines and the char → line map for a layout, built once per layout. */
@@ -72,9 +85,10 @@ function hasBox(boxes: Float32Array, i: number): boolean {
  * Group chars into lines, in PDFium's order.
  *
  * A boxed char joins the open line when it shares enough of the line's band
- * (MIN_BAND_OVERLAP) and sits within MAX_JOIN_GAP of it horizontally; otherwise it opens a new
- * line. A char with no box (a generated space or break) joins whatever line
- * is open, and a generated "\n" closes it.
+ * (MIN_BAND_OVERLAP) and sits within MAX_JOIN_GAP of it horizontally;
+ * otherwise it opens a new line. A char with no box (a generated space or
+ * break) joins whatever line is open, and a generated "\n" closes it. Then
+ * each line's hit area grows to meet its neighbours (`growHitAreas`).
  */
 export function buildPageGeometry(layout: PageCharLayout): PageGeometry {
   const { chars, boxes } = layout;
@@ -99,6 +113,7 @@ export function buildPageGeometry(layout: PageCharLayout): PageGeometry {
           top: Infinity,
           right: -Infinity,
           bottom: -Infinity,
+          hit: { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
         };
         lines.push(last);
         open = last;
@@ -124,6 +139,7 @@ export function buildPageGeometry(layout: PageCharLayout): PageGeometry {
         top: Infinity,
         right: -Infinity,
         bottom: -Infinity,
+        hit: { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
       };
       lines.push(open);
     }
@@ -140,7 +156,55 @@ export function buildPageGeometry(layout: PageCharLayout): PageGeometry {
   for (let k = 0; k < lines.length; k++) {
     for (let i = lines[k].start; i < lines[k].end; i++) lineOf[i] = k;
   }
+  growHitAreas(lines);
   return { layout, lines, lineOf };
+}
+
+/**
+ * Grow each line's hit area to meet its neighbours in reading order, where
+ * the two are stacked in one column: the gap between them is split at its
+ * middle, and each takes the other's horizontal extent.
+ *
+ * Bands of adjacent lines nearly touch but leave a gap. Without this, a
+ * point in that gap fell to whatever line elsewhere on the page had a band
+ * holding its y: the other column, or a rotated banner's char. The selection
+ * jumped there and back as the pointer crossed each gap. The shared extent
+ * keeps the space past a paragraph's short last line on that line.
+ */
+function growHitAreas(lines: SelectionLine[]) {
+  const boxed = lines.filter((line) => line.firstBoxed !== -1);
+  for (const line of boxed) {
+    line.hit = {
+      left: line.left,
+      top: line.top,
+      right: line.right,
+      bottom: line.bottom,
+    };
+  }
+  for (let k = 0; k + 1 < boxed.length; k++) {
+    const above = boxed[k];
+    const below = boxed[k + 1];
+    if (!stacked(above, below)) continue;
+    const middle = (above.bottom + below.top) / 2;
+    above.hit.bottom = Math.max(above.hit.bottom, middle);
+    below.hit.top = Math.min(below.hit.top, middle);
+    above.hit.left = Math.min(above.hit.left, below.left);
+    above.hit.right = Math.max(above.hit.right, below.right);
+    below.hit.left = Math.min(below.hit.left, above.left);
+    below.hit.right = Math.max(below.hit.right, above.right);
+  }
+}
+
+/**
+ * Whether `below`, next in reading order, sits right under `above` in the
+ * same column: overlapping it horizontally, and no more than MAX_STACK_GAP
+ * line heights lower.
+ */
+function stacked(above: SelectionLine, below: SelectionLine): boolean {
+  const height = Math.min(above.bottom - above.top, below.bottom - below.top);
+  const gap = below.top - above.bottom;
+  if (gap < -0.5 * height || gap > MAX_STACK_GAP * height) return false;
+  return Math.min(above.right, below.right) > Math.max(above.left, below.left);
 }
 
 function joinsLine(
@@ -166,12 +230,14 @@ function outside(v: number, lo: number, hi: number): number {
 }
 
 /**
- * The line a point belongs to.
+ * The line a point belongs to: the nearest hit area, vertical distance
+ * counting double.
  *
- * A point inside some line's band takes the horizontally nearest of those
- * lines: past the end of a short line it stays on that line, and in a column
- * gutter it goes to the nearer column. A point in no band (between lines, in
- * a margin) takes the nearest line, vertical distance counting double.
+ * Inside a column the hit areas tile (`growHitAreas`), so a point there is
+ * at distance 0 from its own line, and the gap between two columns goes to
+ * the nearer one. Between paragraphs and in margins the nearest line wins,
+ * never a line elsewhere on the page that merely shares the point's height,
+ * like a rotated banner beside the text.
  */
 export function lineAt(
   geometry: PageGeometry,
@@ -179,25 +245,13 @@ export function lineAt(
   y: number,
 ): number {
   let best = -1;
-  let bestDx = Infinity;
-  for (let k = 0; k < geometry.lines.length; k++) {
-    const line = geometry.lines[k];
-    if (line.firstBoxed === -1) continue;
-    if (y < line.top || y > line.bottom) continue;
-    const dx = outside(x, line.left, line.right);
-    if (dx < bestDx) {
-      bestDx = dx;
-      best = k;
-    }
-  }
-  if (best !== -1) return best;
-
   let bestScore = Infinity;
   for (let k = 0; k < geometry.lines.length; k++) {
     const line = geometry.lines[k];
     if (line.firstBoxed === -1) continue;
-    const dx = outside(x, line.left, line.right);
-    const dy = outside(y, line.top, line.bottom);
+    const { hit } = line;
+    const dx = outside(x, hit.left, hit.right);
+    const dy = outside(y, hit.top, hit.bottom);
     const score = dx * dx + 4 * dy * dy;
     if (score < bestScore) {
       bestScore = score;

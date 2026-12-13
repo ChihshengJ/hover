@@ -93,18 +93,33 @@ the lines once per layout and caches them in a WeakMap.
 
   Otherwise it starts a new line. Chars with no box join the open line, and a
   generated `\n` closes it.
+- **Hit areas.** A line's box leaves a small gap to the next line's. Each
+  line therefore gets a hit area that grows to meet its neighbours in
+  reading order, where they are stacked in one column (overlapping
+  horizontally, at most 1.5 line heights apart, `MAX_STACK_GAP`). The gap is
+  split at its middle, and each line also takes the other's horizontal
+  extent. Inside a column the hit areas tile, and the space past a
+  paragraph's short last line belongs to that line.
 - **The caret for a point** (`caretAt`):
-  1. If the point is inside one or more lines' bands, it takes the
-     horizontally nearest of them. Past the end of a short line, it stays on
-     that line. In a gutter, it goes to the nearer column.
-  2. Otherwise (between bands or in a margin) it takes the nearest line, with
-     vertical distance counting double.
-  3. On that line, the char whose box holds x (or the nearest char) decides:
+  1. The point goes to the line whose hit area is nearest, with vertical
+     distance counting double. Inside a column that is the column's own line,
+     at distance 0. In a gutter it is the nearer column. Between paragraphs
+     and in margins it is the nearest line.
+  2. On that line, the char whose box holds x (or the nearest char) decides:
      left of the char's middle is the caret before it, right of the middle
      is the caret after it.
 
   So every pointer position resolves to a nearby char boundary. Nothing
   depends on DOM structure.
+
+  An earlier rule first took any line whose band held the point's y, however
+  far away it was horizontally. In the gaps between lines and paragraphs,
+  that sent the focus to the other column, or to a rotated banner's chars in
+  the margin. Those come at the end of the page's text, so the highlight
+  flickered over the whole page during a drag. Sweeping a pointer down three
+  columns of the first six pages of 249 corpus PDFs found 15,783 such
+  jump-and-return events under that rule. The current rule finds 41, all of
+  them points nearly equidistant from two blocks.
 - **Word and line ranges**:
   - `wordRange` runs `Intl.Segmenter` (word granularity) over the line's
     text, so CJK text splits into words too.
@@ -252,7 +267,9 @@ changes the manager's state.
 - `test/char_geometry.test.ts`: line building (break chars, superscripts,
   columns, leading box-less chars), hit-testing (char halves, past a short
   line, between bands, gutters), words (including CJK), rects and copy text,
-  on hand-built pages.
+  on hand-built pages. That includes the flicker cases: a column gap whose
+  height another column's line shares, a rotated banner beside the body, and
+  the space between paragraphs.
 
 Drag feel isn't covered by any test; check it by hand in the built
 extension.

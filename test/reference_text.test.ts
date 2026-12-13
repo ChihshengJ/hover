@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import {
   INLINE_CITATION_PATTERNS,
   POST_REFERENCE_SECTION_PATTERN,
+  REFERENCE_FORMAT_PATTERNS,
   REFERENCE_SECTION_PATTERN,
   cloneRegex,
   expandRange,
@@ -89,6 +90,18 @@ describe("reference headings", () => {
     expect(ends("Apêndice")).toBe(true);
     expect(ends("Agradecimientos")).toBe(true);
     expect(ends("ПРИЛОЖЕНИЕ")).toBe(true);
+  });
+});
+
+describe("reference entry numbers", () => {
+  test("a plain number starts an entry before a CJK name as well as a capital", () => {
+    const plain = REFERENCE_FORMAT_PATTERNS["numbered-plain"];
+    expect("1 张三, 李四, 王五. 柔性器件研究".match(plain)?.[1]).toBe("1");
+    expect("12 山田太郎. 高分子の研究".match(plain)?.[1]).toBe("12");
+    expect("3 김철수. 고분자 연구".match(plain)?.[1]).toBe("3");
+    expect("2 Smith, J.; Lee, K.".match(plain)?.[1]).toBe("2");
+    expect(plain.test("2021, 12(3), 45–67.")).toBe(false);
+    expect(plain.test("20年来的研究进展")).toBe(false);
   });
 });
 

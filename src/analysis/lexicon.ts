@@ -436,8 +436,10 @@ export const REFERENCE_FORMAT_PATTERNS = {
   // 1. Author, Title...
   "numbered-dot": /^\s*(\d+)\.\s+/,
 
-  // 1 Author, Title... (no punctuation, just number + space)
-  "numbered-plain": /^\s*(\d+)\s+(?=[A-Z])/,
+  // 1 Author, Title... (no punctuation, just number + space); the entry may
+  // start with a CJK name ("1 张三, 李四") as well as a capital letter
+  "numbered-plain":
+    /^\s*(\d+)\s+(?=[A-Z\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])/u,
 
   "numbered-abbr": /^\s*\[([A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?)\]/,
 };

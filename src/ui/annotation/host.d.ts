@@ -13,7 +13,7 @@
 
 import type { PDFDocumentModel } from "../../model/doc.js";
 import type { PageView } from "../../viewer/page.js";
-import type { TextSelectionRecord } from "../../viewer/text_manager.js";
+import type { TextSelectionRecord } from "../../viewer/selection/selection_manager.js";
 
 export interface AnnotationHost {
   doc: PDFDocumentModel;
@@ -24,6 +24,10 @@ export interface AnnotationHost {
   getHandMode(): boolean;
   /** The current text selection, one record per page it covers. */
   getSelection(): TextSelectionRecord[];
+  hasSelection(): boolean;
+  clearSelection(): void;
+  /** A client rect of the selection to anchor UI to; null with none. */
+  getSelectionClientRect(): DOMRect | null;
   /**
    * Hand the pane the annotation entry points, so code that only has a pane
    * (the drawing controller, the navigation tree) can reach them.

@@ -192,20 +192,17 @@ export class PdfiumPageReader {
   }
 
   /**
-   * One box per run of a visible text object, as fractions of the displayed
-   * page, packed [left, top, right, bottom, ...]. See docs/text_rendering.md §6.
+   * The affine map from page space (PDF units, y up) to fractions of the
+   * displayed page (top-left origin, after crop box and /Rotate), as
+   * [ox, oy, ax, ay, bx, by]: u = ox + ax·x + bx·y, v = oy + ay·x + by·y.
+   *
+   * Fitted on a large virtual device, since FPDF_PageToDevice rounds to ints.
    */
-  readVisibleTextBoxes(
-    pagePtr: number,
-    textPagePtr: number,
-    charCount: number,
-  ): Float32Array {
+  #displayMap(pagePtr: number): number[] {
     const pdfium = this.#pdfium;
     const ffi = this.#ffi;
-
-    // Fit the page-space → displayed-fraction affine map on a large virtual device.
     const N = 1 << 20;
-    const [ox, oy, ax, ay, bx, by] = ffi.frame(() => {
+    return ffi.frame(() => {
       const [dx, dy] = ffi.slots(2, 4);
       const at = (x: number, y: number) => {
         pdfium.FPDF_PageToDevice(pagePtr, 0, 0, N, N, 0, x, y, dx, dy);
@@ -223,6 +220,79 @@ export class PdfiumPageReader {
         (ey[1] - o[1]) / 1000,
       ];
     });
+  }
+
+  /**
+   * Every character on a text page with its loose box, for text selection.
+   *
+   * Index i is PDFium char index i, generated spaces and line breaks
+   * included. Boxes are FPDFText_GetLooseCharBox (font ascent to descent, so
+   * a line's boxes share a band), in points of the displayed page with a
+   * top-left origin, packed [left, top, right, bottom, ...]. A character
+   * PDFium generated itself has no box, and its four slots are NaN.
+   *
+   * Invisible text is kept: an OCR layer is render mode 3, and it is the only
+   * selectable text a scanned page has.
+   */
+  readSelectionChars(
+    pagePtr: number,
+    textPagePtr: number,
+    charCount: number,
+    pageWidth: number,
+    pageHeight: number,
+  ): PageCharLayout {
+    const pdfium = this.#pdfium;
+    const ffi = this.#ffi;
+    const n = Math.max(0, charCount);
+    const chars: string[] = new Array(n);
+    const boxes = new Float32Array(n * 4).fill(NaN);
+    if (n === 0) return { chars, boxes, width: pageWidth, height: pageHeight };
+
+    const [ox, oy, ax, ay, bx, by] = this.#displayMap(pagePtr);
+    const u = (x: number, y: number) => (ox + ax * x + bx * y) * pageWidth;
+    const v = (x: number, y: number) => (oy + ay * x + by * y) * pageHeight;
+
+    ffi.frame(() => {
+      // FS_RECTF: left, top, right, bottom as f32, contiguous.
+      const [rect] = ffi.slots(4, 4);
+      for (let i = 0; i < n; i++) {
+        chars[i] = decodeCodePoint(pdfium.FPDFText_GetUnicode(textPagePtr, i));
+
+        // Null for the spaces and line breaks PDFium generates itself.
+        if (!pdfium.FPDFText_GetTextObject(textPagePtr, i)) continue;
+        if (!pdfium.FPDFText_GetLooseCharBox(textPagePtr, i, rect)) continue;
+
+        const l = ffi.f32(rect);
+        const t = ffi.f32(rect + 4);
+        const r = ffi.f32(rect + 8);
+        const b = ffi.f32(rect + 12);
+        if (!(r > l) || !(t > b)) continue;
+
+        const xs = [u(l, t), u(r, t), u(l, b), u(r, b)];
+        const ys = [v(l, t), v(r, t), v(l, b), v(r, b)];
+        boxes[i * 4] = Math.min(...xs);
+        boxes[i * 4 + 1] = Math.min(...ys);
+        boxes[i * 4 + 2] = Math.max(...xs);
+        boxes[i * 4 + 3] = Math.max(...ys);
+      }
+    });
+
+    return { chars, boxes, width: pageWidth, height: pageHeight };
+  }
+
+  /**
+   * One box per run of a visible text object, as fractions of the displayed
+   * page, packed [left, top, right, bottom, ...]. See docs/text_rendering.md §6.
+   */
+  readVisibleTextBoxes(
+    pagePtr: number,
+    textPagePtr: number,
+    charCount: number,
+  ): Float32Array {
+    const pdfium = this.#pdfium;
+    const ffi = this.#ffi;
+
+    const [ox, oy, ax, ay, bx, by] = this.#displayMap(pagePtr);
 
     const boxes: number[] = [];
     // The open run, in page space (y up).
@@ -388,4 +458,21 @@ export class PdfiumPageReader {
     }
     return bounds;
   }
+}
+
+/**
+ * A character PDFium reports as a code point.
+ *
+ * PDFium reports a hyphen that breaks a word across lines as 0x02, the char
+ * FPDFText_GetText writes as U+FFFE; it reads here as U+00AD, the soft hyphen,
+ * which says the same thing in Unicode. Zero (no Unicode mapping) and values
+ * no string can hold, lone surrogates included, read as U+FFFD, so every
+ * index still has a character.
+ */
+function decodeCodePoint(code: number): string {
+  if (code === 0x02) return "\u00AD";
+  if (code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
+    return String.fromCodePoint(code);
+  }
+  return "�";
 }

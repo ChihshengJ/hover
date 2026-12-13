@@ -6,8 +6,9 @@ import { getSharedImageModal } from "../ui/controls/image_modal.js";
 import { renderPage, renderRect } from "../pdf/renderer.js";
 
 import type { PDFDocumentModel } from "../model/doc.js";
-import type { TextSelectionManager } from "./text_manager.js";
-import type { TextLine } from "../analysis/text_index.js";
+import type { TextSelectionManager } from "./selection/selection_manager.js";
+import { pageGeometry } from "./selection/char_geometry.js";
+import { TextMirror } from "./selection/text_mirror.js";
 import type { CrossReference } from "../analysis/cross_reference_builder.js";
 import type { CitationTarget } from "../analysis/citation_builder.js";
 import { buildLuminanceMap, clearLuminanceMap } from "./page_luminance.js";
@@ -42,17 +43,6 @@ export interface PageViewHost {
   ): Promise<void>;
 }
 
-/** One text-layer span, with the PDF-space geometry it was placed from. */
-interface CachedSpan {
-  span: HTMLSpanElement;
-  pdfX: number;
-  pdfY: number;
-  pdfH: number;
-  fontFamily: string;
-  /** Horizontal squeeze that makes the span match the PDF's own line width. */
-  scaleX: number;
-}
-
 export class PageView {
   host: PageViewHost;
   doc: PDFDocumentModel;
@@ -62,12 +52,15 @@ export class PageView {
   rotateInner: HTMLDivElement;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
+  /** Where the text selection is painted, under the text layer. */
+  selectionLayer: HTMLElement;
+  /** The DOM mirror of the page's text; see selection/text_mirror.ts. */
   textLayer: HTMLElement;
   annotationLayer: HTMLElement;
 
-  endOfContent: HTMLElement | null = null;
   page: PdfPage | null = null;
-  textSlices: TextLine[] | null = null;
+  /** The text layer's content, or null while it is empty. */
+  mirror: TextMirror | null = null;
   /**
    * Bumped whenever a render starts or is invalidated. A render captures the
    * value before awaiting PDFium and discards its result if it has moved on,
@@ -82,8 +75,6 @@ export class PageView {
   #renderGeneration = 0;
   scale = 1;
 
-  _cachedSpans: CachedSpan[] | null = null;
-  _lastTextScale: number | null = null;
   _showTimer: ReturnType<typeof setTimeout> | null = null;
   _delegatedListenersAttached = false;
 
@@ -156,6 +147,7 @@ export class PageView {
      * read-optimised surface only buys a second full-size copy of every page.
      */
     this.ctx = canvas.getContext("2d", { alpha: false })!;
+    this.selectionLayer = this.#initLayer("selection");
     this.textLayer = this.#initLayer("text");
     this.annotationLayer = this.#initLayer("annotation");
   }
@@ -189,20 +181,6 @@ export class PageView {
     }
   }
 
-  #ensureEndOfContent() {
-    if (this.endOfContent && this.textLayer.contains(this.endOfContent)) {
-      return this.endOfContent;
-    }
-    const endOfContent = document.createElement("div");
-    endOfContent.className = "endOfContent";
-    this.textLayer.appendChild(endOfContent);
-    this.host
-      .getTextSelectionManager()
-      ?.register(this, this.textLayer, endOfContent);
-    this.endOfContent = endOfContent;
-    return endOfContent;
-  }
-
   async render(scale: number) {
     const generation = ++this.#renderGeneration;
     this.scale = scale;
@@ -230,10 +208,6 @@ export class PageView {
     const renderScale = Math.max(scaleX, scaleY);
 
     try {
-      if (!this.textSlices) {
-        this.textSlices = this.doc.textIndex?.getPageLines(this.pageNumber);
-      }
-
       const pageData = renderPage(pdf, page.index, renderScale);
 
       // Anything that invalidated this page while PDFium was working — a
@@ -293,21 +267,22 @@ export class PageView {
     this.#renderUrlLinks(page, textScale, cssWidth, cssHeight);
     this.#renderCitationOverlays(page, textScale, cssWidth, cssHeight);
     this.#renderCrossRefOverlays(page, textScale, cssWidth, cssHeight);
-    if (this.textSlices) {
-      if (this._cachedSpans) {
-        this.#rescaleTextLayer(textScale);
-      } else {
-        if (this.host.getTextSelectionManager()) {
-          this.host.getTextSelectionManager().unregister(this.textLayer);
-        }
-        this.textLayer.innerHTML = "";
-        this.#buildTextLayer(page, textScale, page.size.height);
-      }
-    }
-    this.textLayer.style.setProperty("--total-scale-factor", `${this.scale}`);
-    this.#ensureEndOfContent();
     this.textLayer.style.width = `${cssWidth}px`;
     this.textLayer.style.height = `${cssHeight}px`;
+    if (this.mirror) {
+      this.textLayer.style.setProperty("--text-scale", `${textScale}`);
+    } else {
+      this.textLayer.innerHTML = "";
+      const layout = this.doc.getPageCharLayout(page.index);
+      if (layout) {
+        this.mirror = TextMirror.build(
+          this.textLayer,
+          pageGeometry(layout),
+          textScale,
+        );
+      }
+    }
+    this.host.getTextSelectionManager()?.onTextLayerChanged(this);
     this.#setupAnnotationLayerEvents();
     this.#overlayWidth = cssWidth;
   }
@@ -338,10 +313,6 @@ export class PageView {
     );
 
     try {
-      if (!this.textSlices) {
-        this.textSlices = this.doc.textIndex?.getPageLines(this.pageNumber);
-      }
-
       // PDFium's rect is in page points, top-left origin.
       const pageData = renderRect(pdf, page.index, scale, {
         x: region.left / scale,
@@ -436,126 +407,6 @@ export class PageView {
     canvas.hidden = true;
     canvas.width = 0;
     canvas.height = 0;
-  }
-
-  #isValidTextContent(text: string): boolean {
-    if (!text || text.length === 0) return false;
-    if (/^\s*$/.test(text)) return false;
-    return true;
-  }
-
-  #buildTextLayer(page: PdfPage, scale: number, pageHeight: number) {
-    if (!this.textSlices || this.textSlices.length === 0) return;
-
-    const fragment = document.createDocumentFragment();
-    const pending: Array<
-      Omit<CachedSpan, "scaleX"> & { pdfW: number; visualWidth: number }
-    > = [];
-
-    for (const line of this.textSlices) {
-      const content = line.text || "";
-      if (!content || !this.#isValidTextContent(content)) continue;
-
-      const rectX = line.x;
-      const rectY = line.originalY;
-      const rectWidth = line.lineWidth;
-      const rectHeight = line.lineHeight;
-
-      const visualWidth = rectWidth * scale;
-      const visualHeight = rectHeight * scale;
-      let fontSize = visualHeight * 0.9;
-
-      if (
-        fontSize > 50 ||
-        fontSize < 3 ||
-        rectHeight > 30 ||
-        visualWidth <= 0 ||
-        visualHeight <= 0
-      ) {
-        continue;
-      }
-
-      // FIXME(text-layer-font): a `TextLine` has no `font` — DocumentTextIndex
-      // reads the family off the raw PDFium slice as `fontName`, then drops it
-      // when it builds lines. So this has always resolved to the fallback, and
-      // the invisible text layer is laid out in sans-serif whatever the PDF
-      // uses. Carrying `fontName` through `#createLine` would fix it, but that
-      // moves selection geometry on every page, so it wants the Phase 3
-      // snapshots first.
-      const cleanFontFamily = "sans-serif";
-
-      const span = document.createElement("span");
-      span.textContent = content;
-      span.style.cssText = `
-        left: ${(rectX * scale).toFixed(2)}px;
-        top: ${(rectY * scale).toFixed(2)}px;
-        font-size: ${fontSize.toFixed(2)}px;
-        font-family: "${cleanFontFamily}", sans-serif;
-      `;
-
-      fragment.appendChild(span);
-      pending.push({
-        span,
-        pdfX: rectX,
-        pdfY: rectY,
-        pdfW: rectWidth,
-        pdfH: rectHeight,
-        fontFamily: cleanFontFamily,
-        visualWidth,
-      });
-    }
-
-    this.textLayer.appendChild(fragment);
-
-    const measured: number[] = [];
-    for (const entry of pending) {
-      measured.push(entry.span.offsetWidth);
-    }
-
-    const cached: CachedSpan[] = [];
-    for (let i = 0; i < pending.length; i++) {
-      const { span, pdfX, pdfY, pdfH, fontFamily, visualWidth } = pending[i];
-      const measuredWidth = measured[i];
-
-      let computedScaleX = 1;
-      if (measuredWidth > 0 && visualWidth > 0) {
-        computedScaleX = visualWidth / measuredWidth;
-        if (computedScaleX < 0.1 || computedScaleX > 5.0) {
-          computedScaleX = 1;
-        }
-      }
-
-      if (computedScaleX !== 1) {
-        span.style.transform = `scaleX(${computedScaleX.toFixed(4)})`;
-      }
-
-      cached.push({
-        span,
-        pdfX,
-        pdfY,
-        pdfH,
-        fontFamily,
-        scaleX: computedScaleX,
-      });
-    }
-
-    this._cachedSpans = cached;
-    this._lastTextScale = scale;
-  }
-
-  #rescaleTextLayer(newScale: number) {
-    for (const entry of this._cachedSpans ?? []) {
-      const { span, pdfX, pdfY, pdfH, scaleX } = entry;
-
-      span.style.left = `${(pdfX * newScale).toFixed(2)}px`;
-      span.style.top = `${(pdfY * newScale).toFixed(2)}px`;
-      span.style.fontSize = `${(pdfH * newScale * 0.9).toFixed(2)}px`;
-      // scaleX is constant across zoom levels — no re-measurement needed
-      if (scaleX !== 1) {
-        span.style.transform = `scaleX(${scaleX.toFixed(4)})`;
-      }
-    }
-    this._lastTextScale = newScale;
   }
 
   // ============================================
@@ -801,6 +652,7 @@ export class PageView {
       transformOrigin: "",
     };
     Object.assign(this.annotationLayer.style, layerStyles);
+    Object.assign(this.selectionLayer.style, layerStyles);
     Object.assign(this.textLayer.style, layerStyles);
   }
 
@@ -816,9 +668,10 @@ export class PageView {
   release() {
     this.cancel();
     this.dropDetail();
-    this.host.getTextSelectionManager()?.unregister(this.textLayer);
-
     this.textLayer.innerHTML = "";
+    this.selectionLayer.innerHTML = "";
+    this.mirror = null;
+    this.host.getTextSelectionManager()?.onTextLayerChanged(this);
     this.annotationLayer.innerHTML = "";
     clearLuminanceMap(this.canvas);
 
@@ -831,12 +684,9 @@ export class PageView {
     this.canvas.width = 0;
     this.canvas.height = 0;
     this._delegatedListenersAttached = false;
-    this._cachedSpans = null;
-    this._lastTextScale = null;
     this.#overlayWidth = null;
 
     this.page = null;
-    this.endOfContent = null;
     this.canvas.dataset.rendered = "false";
 
     this.cancelCitationHover();
@@ -866,10 +716,6 @@ export class PageView {
     const page = this.#getPage();
     if (!page) return;
 
-    // The index may have lines for this page now that it didn't at render.
-    if (!this._cachedSpans && this.doc.textIndex) {
-      this.textSlices = this.doc.textIndex.getPageLines(this.pageNumber);
-    }
     this.#renderOverlays(page);
   }
 
@@ -948,7 +794,7 @@ export class PageView {
   }
 
   async #handleCitationEnter(el: HTMLElement, citationPopup: CitationPopup) {
-    if (this.wrapper.classList.contains("text-selecting")) return;
+    if (this.wrapper.closest(".text-selecting")) return;
 
     if (this._showTimer) clearTimeout(this._showTimer);
     citationPopup.onAnchorEnter();
@@ -1064,7 +910,7 @@ export class PageView {
   // against the real signature.
   //
   // async #handleCrossRefEnter(el: HTMLElement, citationPopup: CitationPopup) {
-  //   if (this.wrapper.classList.contains("text-selecting")) return;
+  //   if (this.wrapper.closest(".text-selecting")) return;
   //
   //   if (this._showTimer) clearTimeout(this._showTimer);
   //   citationPopup.onAnchorEnter();
@@ -1098,7 +944,7 @@ export class PageView {
   // ============================================
 
   #handleLeave(el: HTMLElement, citationPopup: CitationPopup) {
-    if (this.wrapper.classList.contains("text-selecting")) return;
+    if (this.wrapper.closest(".text-selecting")) return;
 
     if (this._showTimer) {
       clearTimeout(this._showTimer);
@@ -1227,7 +1073,7 @@ export class PageView {
     return result.length > 0 ? result : null;
   }
 
-  #initLayer(layerType: "text" | "annotation"): HTMLElement {
+  #initLayer(layerType: "selection" | "text" | "annotation"): HTMLElement {
     this.rotateInner.style.position = "relative";
     let layer = this.rotateInner.querySelector<HTMLElement>(
       `.${layerType}Layer`,

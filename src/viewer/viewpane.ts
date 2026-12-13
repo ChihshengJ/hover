@@ -1,8 +1,7 @@
 import { PageView } from "./page.js";
 import { PaneControls } from "../ui/controls/pane_controls.js";
 import { ScrollBackButton } from "../ui/controls/scroll_back_button.js";
-import { TextSelectionManager } from "./text_manager.js";
-import { NearestSpanSelection } from "./nearest_span_selection.js";
+import { TextSelectionManager } from "./selection/selection_manager.js";
 import { HandPan } from "./hand_pan.js";
 import { SpreadLayout } from "./spread_layout.js";
 import { RenderScheduler } from "./render_scheduler.js";
@@ -59,8 +58,7 @@ export class ViewerPane {
   /** CSS-based, per-pane: 0, 90, 180 or 270. */
   rotation = 0;
 
-  textSelectionManager = new TextSelectionManager();
-  nearestSpanSelection: NearestSpanSelection | null = null;
+  textSelectionManager: TextSelectionManager;
   annotationManager: AnnotationManager | null = null;
 
   scrollBack: ScrollBackButton;
@@ -91,6 +89,13 @@ export class ViewerPane {
     this.document = documentModel;
     this.paneEl = paneEl;
     this.id = options.id || crypto.randomUUID();
+    this.textSelectionManager = new TextSelectionManager({
+      doc: documentModel,
+      getScroller: () => this.scroller,
+      getPages: () => this.pages,
+      getVisiblePages: () => this.visiblePages,
+      canSelect: () => !this.handMode && !this.isRotated,
+    });
 
     this.controls = new PaneControls({
       paneEl: this.paneEl,
@@ -173,11 +178,7 @@ export class ViewerPane {
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.renderScheduler.observe();
     this.currentPageTracker.observe();
-    this.nearestSpanSelection = new NearestSpanSelection({
-      scroller: this.scroller,
-      getVisiblePages: () => this.visiblePages,
-      getHandMode: () => this.handMode,
-    });
+    this.textSelectionManager.attach();
     this.controls.bindScrollEvents();
     this.annotationManager = new AnnotationManager(this.#annotationHost());
   }
@@ -194,6 +195,10 @@ export class ViewerPane {
       getPages: () => this.pages,
       getHandMode: () => this.handMode,
       getSelection: () => this.textSelectionManager.getSelection(),
+      hasSelection: () => this.textSelectionManager.hasSelection(),
+      clearSelection: () => this.textSelectionManager.clearSelection(),
+      getSelectionClientRect: () =>
+        this.textSelectionManager.getSelectionClientRect(),
       publishCallbacks: (callbacks) => {
         this.onAnnotationHover = callbacks.onAnnotationHover;
         this.onAnnotationClick = callbacks.onAnnotationClick;
@@ -519,11 +524,9 @@ export class ViewerPane {
     this.renderScheduler.destroy();
     this.currentPageTracker.destroy();
     this.zoomController.destroy();
-    // Hand mode and the off-span selection park listeners on `document`;
-    // without this they outlive the pane.
+    // Hand mode and text selection park listeners on `document`; without
+    // this they outlive the pane.
     this.handPan.disable();
-    this.nearestSpanSelection?.destroy();
-    this.nearestSpanSelection = null;
     this.controls.destroy();
     this.textSelectionManager.destroy();
     this.annotationManager?.destroy();

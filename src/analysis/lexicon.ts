@@ -623,10 +623,10 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   twoAuthorsExternal: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s*` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s*` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -643,12 +643,12 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   threeAuthorsExternal: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `,\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -665,13 +665,13 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   threeAuthorsInternal: {
     pattern: new RegExp(
       `\\((?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `,\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `,?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -688,11 +688,11 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   twoAuthorsInternal: {
     pattern: new RegExp(
       `\\((?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -708,8 +708,8 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   authorThenYear: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname}${AUTHOR_YEAR_BLOCKS.etAl}?)` +
-      `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) =>
@@ -728,12 +728,13 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   parenAuthorYear: {
     pattern: new RegExp(
       `\\((?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname}${AUTHOR_YEAR_BLOCKS.etAl}?)` +
-      `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname}${AUTHOR_YEAR_BLOCKS.etAl}?)` +
+        `\\s*,?\\s*(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
-    extractAuthor: (match: RegExpMatchArray) => match[1].replace(/\s+et\s+al\.?/i, "").trim(),
+    extractAuthor: (match: RegExpMatchArray) =>
+      match[1].replace(/\s+et\s+al\.?/i, "").trim(),
     extractYears: (match: RegExpMatchArray) => parseYearsFromString(match[2]),
     isTwoAuthor: false,
   },
@@ -745,11 +746,11 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
   commaAuthorEtAlExternal: {
     pattern: new RegExp(
       `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `,\\s+` +
-      `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-      `${AUTHOR_YEAR_BLOCKS.etAl}` +
-      `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-      `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
+        `,\\s+` +
+        `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+        `${AUTHOR_YEAR_BLOCKS.etAl}` +
+        `,?\\s*\\((${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+        `${AUTHOR_YEAR_BLOCKS.pages}\\)`,
       "gu",
     ),
     extractAuthor: (match: RegExpMatchArray) => match[1].trim(),
@@ -765,34 +766,34 @@ export const AUTHOR_YEAR_PATTERNS: Record<string, AuthorYearPattern> = {
  */
 export const PARENTHETICAL_CITATION_BLOCK = new RegExp(
   `\\(` +
-  `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-  // First citation chunk (required)
-  `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `(?:` +
-  `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `)?` +
-  `${AUTHOR_YEAR_BLOCKS.etAl}?` +
-  `\\s*,?\\s*` +
-  `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
-  `${AUTHOR_YEAR_BLOCKS.pages}` +
-  // Additional semicolon-separated citations (zero or more)
-  `(?:` +
-  `\\s*;\\s*` +
-  `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `(?:` +
-  `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
-  `)?` +
-  `${AUTHOR_YEAR_BLOCKS.etAl}?` +
-  `\\s*,?\\s*` +
-  `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
-  `${AUTHOR_YEAR_BLOCKS.pages}` +
-  `)*` +
-  `(?:\\s*${AUTHOR_YEAR_BLOCKS.postfixPhrases})?` +
-  `\\)`,
+    `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
+    // First citation chunk (required)
+    `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `(?:` +
+    `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `)?` +
+    `${AUTHOR_YEAR_BLOCKS.etAl}?` +
+    `\\s*,?\\s*` +
+    `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
+    `${AUTHOR_YEAR_BLOCKS.pages}` +
+    // Additional semicolon-separated citations (zero or more)
+    `(?:` +
+    `\\s*;\\s*` +
+    `(?:${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `(?:` +
+    `,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname},?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `|,\\s+${AUTHOR_YEAR_BLOCKS.authorSurname}` +
+    `)?` +
+    `${AUTHOR_YEAR_BLOCKS.etAl}?` +
+    `\\s*,?\\s*` +
+    `${AUTHOR_YEAR_BLOCKS.multipleYears}` +
+    `${AUTHOR_YEAR_BLOCKS.pages}` +
+    `)*` +
+    `(?:\\s*${AUTHOR_YEAR_BLOCKS.postfixPhrases})?` +
+    `\\)`,
   "gu",
 );
 
@@ -816,25 +817,25 @@ export const CITATION_CHUNK_SPLITTER = /\s*;\s*/;
  */
 export const CITATION_CHUNK_PARSER = new RegExp(
   `^\\s*` +
-  `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
-  // Author part - capture the whole thing and components
-  `(` +
-  `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `(?:` +
-  // Three-author form: Author1, Author2, and Author3
-  `,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname}),?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  // Two-author form: Author1 and Author2
-  `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  // Comma-separated second author: Author1, Author2 (typically followed by et al.)
-  `|,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
-  `)?` +
-  `${AUTHOR_YEAR_BLOCKS.etAl}?` +
-  `)` +
-  `\\s*,?\\s*` +
-  // Years
-  `(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
-  `${AUTHOR_YEAR_BLOCKS.pages}` +
-  `\\s*$`,
+    `(?:${AUTHOR_YEAR_BLOCKS.prefixPhrases})?` +
+    // Author part - capture the whole thing and components
+    `(` +
+    `(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `(?:` +
+    // Three-author form: Author1, Author2, and Author3
+    `,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname}),?\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    // Two-author form: Author1 and Author2
+    `|\\s+${AUTHOR_YEAR_BLOCKS.andConnector}\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    // Comma-separated second author: Author1, Author2 (typically followed by et al.)
+    `|,\\s+(${AUTHOR_YEAR_BLOCKS.authorSurname})` +
+    `)?` +
+    `${AUTHOR_YEAR_BLOCKS.etAl}?` +
+    `)` +
+    `\\s*,?\\s*` +
+    // Years
+    `(${AUTHOR_YEAR_BLOCKS.multipleYears})` +
+    `${AUTHOR_YEAR_BLOCKS.pages}` +
+    `\\s*$`,
   "u",
 );
 

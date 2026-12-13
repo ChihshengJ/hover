@@ -4,6 +4,8 @@
  *
  */
 
+import { foldFullWidth } from "./lexicon.js";
+
 /** A glyph run inside a line. */
 export interface TextItem {
   str: string;
@@ -14,6 +16,12 @@ export interface TextItem {
   /** FontStyle enum value. */
   fontStyle: number;
   fontSize: number;
+  /**
+   * Set (true) only when the run's glyphs are rotated on the page (a landscape
+   * table, an axis label). Its box is then sideways: `height` is the glyphs'
+   * width, so it says nothing about the font size.
+   */
+  rotated?: boolean;
 }
 
 /** A glyph run as it comes off the source, before lines are formed. */
@@ -26,6 +34,7 @@ interface RawItem {
   fontName: string | null;
   fontSize: number;
   originalY: number;
+  rotated?: boolean;
 }
 
 export interface TextLine {
@@ -323,7 +332,7 @@ export class DocumentTextIndex {
       if (!content || !content.trim()) continue;
 
       items.push({
-        str: content,
+        str: foldFullWidth(content),
         x: slice.rect.origin.x,
         y: slice.rect.origin.y,
         width: slice.rect.size.width,
@@ -331,6 +340,7 @@ export class DocumentTextIndex {
         fontName: slice.font?.family || slice.font?.famliy || null,
         fontSize: slice.font.size || slice.rect.size.height,
         originalY: pageHeight - slice.rect.origin.y + 1,
+        ...(slice.rotated ? { rotated: true } : {}),
       });
     }
     return items;
@@ -380,6 +390,7 @@ export class DocumentTextIndex {
       height: it.height,
       fontStyle: this.#extractItemFontStyle(it.fontName),
       fontSize: it.fontSize,
+      ...(it.rotated ? { rotated: true } : {}),
     }));
 
     return {

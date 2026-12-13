@@ -147,6 +147,7 @@ export class PdfiumPageReader {
       chars[i] = {
         charCode: pdfium.FPDFText_GetUnicode(textPagePtr, i),
         box: this.readCharBox(textPagePtr, i),
+        angle: pdfium.FPDFText_GetCharAngle(textPagePtr, i),
       };
     }
     return chars;

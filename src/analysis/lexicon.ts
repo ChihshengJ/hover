@@ -439,9 +439,34 @@ export const COMMON_SECTION_NAMES = new Set([
 export const SECTION_NUMBER_STRIP =
   /^(?:\d+(?:\.\d+)*\.?\s+|\(\d+\)\s*|[A-Z]\.(?:\d+(?:\.\d+)*\.?)?\s+|\([A-Za-z]\)\s*|[IVXLCDM]+\.\s+|\([IVXLCDM]+\)\s*)/;
 
+/**
+ * Full-width ASCII forms (U+FF01–U+FF5E: "［１］", "Ｌｉｕ", "３－７") as plain
+ * ASCII, and the ideographic space as a space. CJK typesetting sets Latin text,
+ * digits and brackets this way, which no pattern here (`\d`, `\[`, `[A-Z]`)
+ * matches. One code unit in, one out, so character offsets stay valid.
+ */
+export function foldFullWidth(text: string): string {
+  if (!/[\uff01-\uff5e\u3000]/.test(text)) return text;
+  return text.replace(/[\uff01-\uff5e\u3000]/g, (c) =>
+    c === "\u3000" ? " " : String.fromCharCode(c.charCodeAt(0) - 0xfee0),
+  );
+}
+
 // ============================================
 // Reference Section Detection
 // ============================================
+
+/**
+ * A heading line as the reference-section patterns expect it: the space that
+ * CJK typesetting puts between the characters of a heading ("参 考 文 献") is
+ * closed up, and a trailing colon ("参考文献：", "References:") is dropped.
+ * Run it after `foldFullWidth`, so a full-width colon is already ASCII.
+ */
+export function normalizeHeadingText(text: string): string {
+  return text
+    .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, "")
+    .replace(/\s*:\s*$/, "");
+}
 
 /**
  * Patterns to identify the start of a reference section
@@ -455,7 +480,7 @@ export const REFERENCE_SECTION_PATTERN =
  * These sections typically follow references in academic papers
  */
 export const POST_REFERENCE_SECTION_PATTERN =
-  /^(?:appendix|appendices|supplementary|supplemental|acknowledgements?|acknowledgments?|author\s+contributions?|conflicts?\s+of\s+interest|competing\s+interests?|data\s+availability|code\s+availability|contents|funding|author\s+information|additional\s+information|extended\s+data|supporting\s+information|content)$/i;
+  /^(?:appendix(?:\s+[a-z0-9]{1,3}\.?)?|appendices|supplementary(?:\s+(?:materials?|information|data))?|supplemental|acknowledgements?|acknowledgments?|author\s+contributions?|conflicts?\s+of\s+interest|competing\s+interests?|data\s+availability|code\s+availability|contents|funding|author\s+information|additional\s+information|extended\s+data|supporting\s+information|content)$/i;
 
 // ============================================
 // Reference Format Detection

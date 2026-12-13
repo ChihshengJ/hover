@@ -29,6 +29,8 @@ export interface TextSlice {
     size: number;
     family: string | null;
   };
+  /** Present (true) only for a run of rotated glyphs. */
+  rotated?: boolean;
 }
 
 export interface PageTextResult {
@@ -320,6 +322,7 @@ export class PdfiumTextExtractor {
           size: font.size || run.height,
           family: font.family,
         },
+        ...(run.rotated ? { rotated: true } : {}),
       };
     });
   }

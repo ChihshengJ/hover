@@ -358,6 +358,11 @@ export class PdfiumDocument {
     return this.#extractor.extractTextBoxes(this.#docPtr, pageIndex);
   }
 
+  /** Every character on a 0-based page with its loose box, for text selection. */
+  extractSelectionChars(pageIndex: number): PageCharLayout {
+    return this.#extractor.extractSelectionChars(this.#docPtr, pageIndex);
+  }
+
   /** Close the document and free its file buffer. Safe to call twice. */
   close() {
     for (const pagePtr of this.#loaded.values()) {

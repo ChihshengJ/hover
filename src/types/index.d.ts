@@ -18,6 +18,25 @@ interface Rect {
   height: number;
 }
 
+/**
+ * A page's characters for text selection, index-aligned with PDFium's char
+ * indices (generated spaces and line breaks included).
+ *
+ * `boxes` packs [left, top, right, bottom] per character, in points of the
+ * displayed page (crop box and /Rotate applied) with a top-left origin; NaN
+ * for a character with no geometry of its own. Produced by
+ * `PdfiumPageReader.readSelectionChars()`; consumed by
+ * `src/viewer/selection/`.
+ */
+interface PageCharLayout {
+  /** One string per character: a code point, so possibly two UTF-16 units. */
+  chars: string[];
+  boxes: Float32Array;
+  /** The displayed page's size in points. */
+  width: number;
+  height: number;
+}
+
 /** A point in top-left-origin coordinates. */
 interface Point {
   x: number;

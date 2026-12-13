@@ -258,6 +258,27 @@ export class PdfiumTextExtractor {
     );
   }
 
+  /**
+   * Every character on a 0-based page with its loose box, for text selection
+   * (`PdfiumPageReader.readSelectionChars`). Empty when the page won't load.
+   */
+  extractSelectionChars(docPtr: number, pageIndex: number): PageCharLayout {
+    return (
+      this.withTextPage(
+        docPtr,
+        pageIndex,
+        ({ pagePtr, textPagePtr, charCount, pageWidth, pageHeight }) =>
+          this.#reader.readSelectionChars(
+            pagePtr,
+            textPagePtr,
+            charCount,
+            pageWidth,
+            pageHeight,
+          ),
+      ) ?? { chars: [], boxes: new Float32Array(0), width: 0, height: 0 }
+    );
+  }
+
   // ============================================================================
   // High-level path extraction (general-purpose)
   // ============================================================================

@@ -423,6 +423,24 @@ export const POST_REFERENCE_SECTION_PATTERN = headingPattern(
 // ============================================
 
 /**
+ * Letters of the CJK scripts, as a character-class body for `u` patterns:
+ * Han (with 々), kana and Hangul. None of them has capitals.
+ */
+export const CJK_LETTER =
+  "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+
+/**
+ * A name as a word on its own, the way an author line sets it: in the
+ * alphabet a capitalised word ("SILVA", "Novak", "Silva-Novak"); in a CJK
+ * script, which has no capitals, 1–4 letters ("张三", or "五" when a
+ * two-letter name is spaced out as "王 五").
+ */
+export const NAME_WORD = new RegExp(
+  `(?:^|[-\u2010])\\p{Lu}[\\p{L}'\u2019.\\-]*$|^[${CJK_LETTER}]{1,4}$`,
+  "u",
+);
+
+/**
  * Reference numbering formats - order matters for priority
  * Each pattern should match at the START of a reference entry
  */
@@ -438,8 +456,7 @@ export const REFERENCE_FORMAT_PATTERNS = {
 
   // 1 Author, Title... (no punctuation, just number + space); the entry may
   // start with a CJK name ("1 张三, 李四") as well as a capital letter
-  "numbered-plain":
-    /^\s*(\d+)\s+(?=[A-Z\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])/u,
+  "numbered-plain": new RegExp(`^\\s*(\\d+)\\s+(?=[A-Z${CJK_LETTER}])`, "u"),
 
   "numbered-abbr": /^\s*\[([A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?)\]/,
 };

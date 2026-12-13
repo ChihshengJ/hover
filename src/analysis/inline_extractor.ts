@@ -107,6 +107,7 @@ import {
   expandRange,
   parseAbbreviatedCitationContent,
   REFERENCE_FORMAT_PATTERNS,
+  NAME_WORD,
   parseCitationChunk,
   cloneRegex,
   AUTHOR_YEAR_BLOCKS,
@@ -915,9 +916,9 @@ export class InlineExtractor {
         if (!this.#isRaised(line.items, group, minRaise, bodyLineHeight)) {
           continue;
         }
-        // On the first page, a number raised after a capitalised word is an
-        // author's affiliation ("Hao FAN1,2", "Geiser2"), not a citation.
-        if (pageNumber === 1 && this.#followsCapitalisedWord(line.items, group)) {
+        // On the first page, a number raised after a name is an author's
+        // affiliation ("Ana SILVA1,2", "Novak2", "张三 1,2"), not a citation.
+        if (pageNumber === 1 && this.#followsName(line.items, group)) {
           continue;
         }
 
@@ -994,11 +995,21 @@ export class InlineExtractor {
     return digitBottom >= prevBottom + minRaise;
   }
 
-  /** Whether the item right before the group ends in a capitalised word. */
-  #followsCapitalisedWord(items: TextItem[], group: TextItem[]): boolean {
+  /**
+   * Whether the word right before the group is a name (`NAME_WORD`). The
+   * word runs back to a space or the line start across items, since a line
+   * may come one glyph per item. Unspaced CJK body text gives a long run, so
+   * a citation there is not taken for a name.
+   */
+  #followsName(items: TextItem[], group: TextItem[]): boolean {
     const at = items.indexOf(group[0]);
-    const prev = at > 0 ? items[at - 1].str.trimEnd() : "";
-    return /(?:^|[\s\-\u2010])\p{Lu}[\p{L}'\u2019.\-]*$/u.test(prev);
+    if (at <= 0) return false;
+    const before = items
+      .slice(0, at)
+      .map((item) => item.str)
+      .join("")
+      .trimEnd();
+    return NAME_WORD.test(before.slice(before.search(/\S*$/)));
   }
 
   /**

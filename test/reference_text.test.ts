@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   INLINE_CITATION_PATTERNS,
+  NAME_WORD,
   POST_REFERENCE_SECTION_PATTERN,
   REFERENCE_FORMAT_PATTERNS,
   REFERENCE_SECTION_PATTERN,
@@ -102,6 +103,20 @@ describe("reference entry numbers", () => {
     expect("2 Smith, J.; Lee, K.".match(plain)?.[1]).toBe("2");
     expect(plain.test("2021, 12(3), 45–67.")).toBe(false);
     expect(plain.test("20年来的研究进展")).toBe(false);
+  });
+});
+
+describe("names before affiliation marks", () => {
+  test("a capitalised word, or a short CJK word, is a name", () => {
+    for (const word of ["SILVA", "Novak", "Silva-Novak", "O\u2019Brien", "张三", "五", "王小明", "김철수", "やまだ"]) {
+      expect(NAME_WORD.test(word)).toBe(true);
+    }
+  });
+
+  test("lower-case words, formulas and a run of CJK body text are not", () => {
+    for (const word of ["and", "al.", "C3N4", "近年来的研究进展"]) {
+      expect(NAME_WORD.test(word)).toBe(false);
+    }
   });
 });
 

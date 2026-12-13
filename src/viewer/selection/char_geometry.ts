@@ -207,6 +207,21 @@ export function lineAt(
   return best;
 }
 
+/** Whether a point is over a line of text: inside its band and its extent. */
+export function isOverText(
+  geometry: PageGeometry,
+  x: number,
+  y: number,
+): boolean {
+  for (const line of geometry.lines) {
+    if (line.firstBoxed === -1) continue;
+    if (y >= line.top && y <= line.bottom && x >= line.left && x <= line.right) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The caret a point puts down, and the char under it (or nearest to it on
  * its line). Null for a page with no boxed text.

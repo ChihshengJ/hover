@@ -9,6 +9,7 @@ import {
   buildPageGeometry,
   caretAt,
   clipboardText,
+  isOverText,
   lineRange,
   rangeRects,
   rangeText,
@@ -152,6 +153,16 @@ describe("caretAt", () => {
       height: 800,
     });
     expect(caretAt(empty, 10, 10)).toBeNull();
+  });
+});
+
+describe("isOverText", () => {
+  const g = buildPageGeometry(page([{ text: "short", x: 50, y: 100 }]));
+
+  test("inside a line's band and extent only", () => {
+    expect(isOverText(g, 60, 105)).toBe(true);
+    expect(isOverText(g, 90, 105)).toBe(false);
+    expect(isOverText(g, 60, 115)).toBe(false);
   });
 });
 

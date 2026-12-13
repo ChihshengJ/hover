@@ -115,9 +115,9 @@ body {
 /* ===========================================
    Selectable surface
    ===========================================
-   The text layer is the only selectable thing on a page, so a stray endpoint
-   (WebKit resolves them onto whatever renderer is under the pointer) can't
-   paint the <canvas>, the page label or an overlay as "selected". */
+   Hover computes the selection itself (src/viewer/selection/), and writes it
+   as a native selection onto the text layer only. Nothing else on a page is
+   selectable, so the browser has nothing of its own to select there. */
 
 .page-wrapper {
   -webkit-user-select: none;
@@ -135,8 +135,7 @@ body {
    Applied to <body> by pointer_gesture.js while a custom pointer drag is in
    progress. It covers pointer types with no compatibility mouse events (touch,
    pen); mouse input is handled by that module's mousedown/selectstart
-   suppression. !important beats the inline user-select that
-   TextSelectionManager sets on endOfContent. */
+   suppression. */
 
 body.ui-dragging,
 body.ui-dragging * {

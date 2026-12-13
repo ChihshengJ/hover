@@ -459,30 +459,45 @@ export const YEAR_PATTERN = /\b(19|20)\d{2}[a-z]?\b/;
 // ============================================
 
 /**
- * Unicode-aware dash pattern for ranges
- * Matches: - (hyphen), – (en-dash), — (em-dash)
+ * What may join the two ends of a numeric citation range: hyphen, en dash,
+ * em dash, tilde ("[10~12]", common in Chinese papers) and the wave dash
+ * U+301C (Japanese). A full-width tilde is already ASCII by the time
+ * these patterns run (`foldFullWidth`). The one place to add a dash: every
+ * numeric citation pattern below is built from it.
  */
-export const DASH_PATTERN = /[-–—]/;
+const RANGE_DASH = "[-–—~〜]";
+
+/** One citation number or range: "7", "7-9", "10~12". */
+const NUM_ITEM = `\\d+(?:\\s*${RANGE_DASH}\\s*\\d+)?`;
+
+/** A list of `NUM_ITEM`s joined by `sep` (a regex source). */
+const numList = (sep: string) => `${NUM_ITEM}(?:\\s*${sep}\\s*${NUM_ITEM})*`;
+
+/** Splits one list item into the two ends of its range. */
+const RANGE_ENDS = new RegExp(`^(\\d+)\\s*${RANGE_DASH}\\s*(\\d+)$`);
+
+/** Widest range a citation may expand to. */
+const MAX_RANGE_SPAN = 30;
 
 /**
  * Numeric citation patterns found in paper body
- * Updated with proper Unicode dash support
  */
 export const INLINE_CITATION_PATTERNS = {
   /**
    * Bracket citations: [1], [1,2,3], [1-5], [1-3, 5, 7-9]
    * Captures the inner content for parsing
-   * Uses Unicode-aware dash matching
    */
-  numericBracket:
-    /\[(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–—]\s*\d+)?)*)\]/g,
+  numericBracket: new RegExp(`\\[(${numList("[,;]")})\\]`, "g"),
 
   /**
-   * Inter-bracket range: [17]-[19], [17]–[19], [17]—[19]
+   * Inter-bracket range: [17]-[19], [17]–[19], [17]~[19]
    * Matches range notation where each number is in its own bracket
    * Captures: group 1 = start number, group 2 = end number
    */
-  interBracketRange: /\[(\d+)\]\s*[-–—]\s*\[(\d+)\]/g,
+  interBracketRange: new RegExp(
+    `\\[(\\d+)\\]\\s*${RANGE_DASH}\\s*\\[(\\d+)\\]`,
+    "g",
+  ),
 
   /**
    * Abbreviated citations: [YYZS+23], [CHA21], [CHAN+21, ZZYD+24],
@@ -492,19 +507,12 @@ export const INLINE_CITATION_PATTERNS = {
     /\[([A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?(?:\s*[,;]\s*[A-Z][a-zA-Z]+(?:\+)?\d{2}[a-z]?)*)\]/g,
 
   /**
-   * Superscript number pattern (for validation after font-size detection)
-   * Actual superscript detection uses font metrics, this is for text validation
-   */
-  superscriptDigits: /^\d+$/,
-
-  /**
    * Superscript citation pattern - matches single numbers, comma-separated lists,
    * and ranges that appear in superscript citation slices.
-   * Examples: "1", "1,2,3", "1-3", "1,2-5,7", "1–3"
+   * Examples: "1", "1,2,3", "1-3", "1,2-5,7", "1–3", "6~8"
    * Applied AFTER stripping trailing punctuation/whitespace from slice content.
    */
-  superscriptCitation:
-    /^\d+(?:\s*[-\u2013\u2014]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-\u2013\u2014]\s*\d+)?)*$/,
+  superscriptCitation: new RegExp(`^${numList(",")}$`),
 };
 
 // ============================================
@@ -925,12 +933,6 @@ export function parseParentheticalBlock(block: string): ParsedCitationChunk[] {
 // ============================================
 
 /**
- * Pattern to parse numeric indices from bracket citation content
- * Handles: "1", "1,2,3", "1-5", "1-3, 5, 7-9"
- */
-export const NUMERIC_INDEX_RANGE_PATTERN = /(\d+)\s*[-–—]\s*(\d+)/;
-
-/**
  * Patterns for detecting in-text cross-references (Figure X, Table Y, etc.)
  * These appear in the body text and reference other parts of the document
  */
@@ -1088,6 +1090,18 @@ export const REFERENCE_ENDING_PATTERNS = {
 // ============================================
 
 /**
+ * The indices a citation range stands for, start and end included; null when
+ * it is not a plausible range (reversed, empty, or wider than
+ * `MAX_RANGE_SPAN`).
+ */
+export function expandRange(start: number, end: number): number[] | null {
+  if (start >= end || end - start > MAX_RANGE_SPAN) return null;
+  const indices: number[] = [];
+  for (let i = start; i <= end; i++) indices.push(i);
+  return indices;
+}
+
+/**
  * Parse numeric indices from citation bracket content
  * Handles: "1", "1,2,3", "1-5", "1-3, 5, 7-9"
  *
@@ -1103,17 +1117,15 @@ export function parseNumericCitationContent(content: string): {
 
   for (const part of parts) {
     const trimmed = part.trim();
-    const rangeMatch = trimmed.match(NUMERIC_INDEX_RANGE_PATTERN);
+    const rangeMatch = trimmed.match(RANGE_ENDS);
 
     if (rangeMatch) {
       const start = parseInt(rangeMatch[1], 10);
       const end = parseInt(rangeMatch[2], 10);
-
-      ranges.push({ start, end });
-
-      // Sanity limit: max 30 refs in a range
-      for (let i = start; i <= Math.min(end, start + 30); i++) {
-        indices.push(i);
+      const expanded = expandRange(start, end);
+      if (expanded) {
+        ranges.push({ start, end });
+        indices.push(...expanded);
       }
     } else {
       const num = parseInt(trimmed, 10);

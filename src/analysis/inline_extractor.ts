@@ -104,6 +104,7 @@ import {
   CROSS_REFERENCE_PATTERNS,
   CitationFlags,
   parseNumericCitationContent,
+  expandRange,
   parseAbbreviatedCitationContent,
   REFERENCE_FORMAT_PATTERNS,
   parseCitationChunk,
@@ -559,15 +560,8 @@ export class InlineExtractor {
     while ((match = interBracketPattern.exec(fullText)) !== null) {
       const startNum = parseInt(match[1], 10);
       const endNum = parseInt(match[2], 10);
-
-      // Sanity check: range should be reasonable
-      if (startNum >= endNum || endNum - startNum > 30) continue;
-
-      // Expand range to indices
-      const indices = [];
-      for (let i = startNum; i <= endNum; i++) {
-        indices.push(i);
-      }
+      const indices = expandRange(startNum, endNum);
+      if (!indices) continue;
 
       // Validate against known references
       const validIndices = indices.filter((idx) =>

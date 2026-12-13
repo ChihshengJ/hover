@@ -1,14 +1,19 @@
 /**
  * The text rules the reference and citation finders depend on: full-width
  * forms folded to ASCII, heading lines normalised for the section patterns,
- * and glyphs set sideways kept apart from upright text.
+ * glyphs set sideways kept apart from upright text, and numeric citation
+ * ranges read the same whichever dash joins them.
  */
 
 import { describe, expect, test } from "bun:test";
 
 import {
+  INLINE_CITATION_PATTERNS,
   POST_REFERENCE_SECTION_PATTERN,
   REFERENCE_SECTION_PATTERN,
+  cloneRegex,
+  expandRange,
+  parseNumericCitationContent,
 } from "../src/analysis/lexicon.js";
 import {
   foldFullWidth,
@@ -113,5 +118,47 @@ describe("sideways glyphs", () => {
       ["ab", false],
       ["12", true],
     ]);
+  });
+});
+
+describe("numeric citation ranges", () => {
+  const bracket = (text: string) =>
+    [...text.matchAll(cloneRegex(INLINE_CITATION_PATTERNS.numericBracket))].map(
+      (m) => m[1],
+    );
+
+  test("every range dash is found, in brackets, between brackets and in superscripts", () => {
+    for (const dash of ["-", "\u2013", "\u2014", "~", "\u301c"]) {
+      expect(bracket(`text [10${dash}12], more`)).toEqual([`10${dash}12`]);
+      const between = [
+        ...`[17]${dash}[19]`.matchAll(
+          cloneRegex(INLINE_CITATION_PATTERNS.interBracketRange),
+        ),
+      ];
+      expect(between.map((m) => [m[1], m[2]])).toEqual([["17", "19"]]);
+      expect(INLINE_CITATION_PATTERNS.superscriptCitation.test(`1,6${dash}8`)).toBe(true);
+    }
+  });
+
+  test("a tilde range is split into its two ends", () => {
+    expect(parseNumericCitationContent("10~12")).toEqual({
+      indices: [10, 11, 12],
+      ranges: [{ start: 10, end: 12 }],
+    });
+    expect(parseNumericCitationContent("1, 6\u301c8; 15")).toEqual({
+      indices: [1, 6, 7, 8, 15],
+      ranges: [{ start: 6, end: 8 }],
+    });
+  });
+
+  test("reversed, empty and over-wide ranges expand to nothing", () => {
+    expect(expandRange(3, 5)).toEqual([3, 4, 5]);
+    expect(expandRange(5, 3)).toBeNull();
+    expect(expandRange(5, 5)).toBeNull();
+    expect(expandRange(1, 40)).toBeNull();
+    expect(parseNumericCitationContent("12-10, 4")).toEqual({
+      indices: [4],
+      ranges: [],
+    });
   });
 });

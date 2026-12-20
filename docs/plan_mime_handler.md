@@ -24,7 +24,10 @@ ChatGPT extension read? If so, a visually hidden semantic copy of the paper
 written there would reach them. Nothing in hover's UI would change.
 
 Out of scope: Firefox and Safari (keep their current takeover), the real
-semantic layer, WebMCP, `contextMenus`, and any visible AI feature.
+semantic layer, WebMCP, `contextMenus`, and any visible AI feature. Also
+embedded PDFs: hover has no embedded viewer and won't get one, as it doesn't
+fit the design, so `can_embed` stays false. "Open current tab" on pages that
+embed a PDF may be worth doing later, but not here.
 
 ## What we know (Chrome docs)
 
@@ -114,7 +117,6 @@ For each case, record its behaviour against main:
 | PDF from a POST or a single-use link | Opens (fails or re-downloads on main) |
 | `Content-Disposition: attachment` | Handled, or downloaded? |
 | Local `file://` PDF, file access off | Opens without the permission prompt |
-| PDF in an `<embed>` or `<iframe>` (`can_embed: true` variant) | Taken over? Is it usable at that size? |
 | Reload, back/forward | Comes back in hover; scroll position? |
 | "Use default viewer" | `abortAndFallbackToNativeHandler()` replaces `bypassUrls` |
 | hover switched off in the popup | `setMimeHandlerOptions({ enabled: false })` mirrors `hoverEnabled` |

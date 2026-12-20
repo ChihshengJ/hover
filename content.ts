@@ -164,29 +164,6 @@
       findAndFetchPdf(window.location.href).then(sendResponse);
       return true;
     }
-
-    // SPIKE (docs/plan_mime_handler.md, step 5): the handler viewer sends a
-    // dummy article to write into this top document, the one at the PDF's
-    // URL that assistants see.
-    if (msg.type === "PROBE_ARTICLE") {
-      const write = () => {
-        document.getElementById("hover-probe-article")?.remove();
-        const article = document.createElement("article");
-        article.id = "hover-probe-article";
-        article.lang = "en";
-        article.setAttribute("style", msg.style);
-        article.innerHTML = msg.html;
-        (document.body || document.documentElement).appendChild(article);
-        console.log("[Hover probe] wrote the dummy article into", location.href);
-        sendResponse({ ok: true, href: location.href });
-      };
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", write, { once: true });
-      } else {
-        write();
-      }
-      return true;
-    }
   });
 
   // ============================================

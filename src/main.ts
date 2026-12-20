@@ -17,6 +17,7 @@ import {
 } from "./platform/ingest.js";
 
 import { probeViewerStructure } from "./platform/handler_probe.js";
+import { startReaderStatus } from "./ui/reader_status.js";
 
 import type { LoadProgress } from "./platform/ingest.js";
 
@@ -235,7 +236,9 @@ async function loadPdf(isFirstLaunch = false) {
     await pdfmodel.load(source.data, onProgress);
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
-    await constructViewer(pdfmodel, source.name);
+    const { wm } = await constructViewer(pdfmodel, source.name);
+    // SPIKE (docs/plan_mime_handler.md, step 5b). Off unless switched on.
+    void startReaderStatus(pdfmodel, wm);
 
     await loadingOverlay.hide();
     await new Promise((resolve) =>

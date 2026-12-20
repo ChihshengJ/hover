@@ -5,6 +5,10 @@ import { EmptyState } from "./ui/controls/empty_state.js";
 import { LoadingOverlay } from "./ui/controls/loading_overlay.js";
 import { OnboardingWalkthrough } from "./ui/settings/onboarding.js";
 import { Config } from "./ui/settings/config.js";
+import {
+  markWhatsNewSeen,
+  maybeShowWhatsNew,
+} from "./ui/whats_new/whats_new.js";
 import { TrailStore } from "./ui/trail/trail_store.js";
 import { TrailLinker } from "./ui/trail/trail_linker.js";
 import { TrailOverlay } from "./ui/trail/trail_overlay.js";
@@ -203,6 +207,12 @@ async function loadPdf(isFirstLaunch = false) {
     await initHandlerMode();
     const intendedUrl = getIntendedUrl();
 
+    // A brand-new user gets the tour, not a changelog: count everything up to
+    // this version as seen.
+    if (isFirstLaunch) {
+      await markWhatsNewSeen();
+    }
+
     if (isFirstLaunch && intendedUrl) {
       await runOnboarding(loadingOverlay, onProgress, intendedUrl);
       return;
@@ -244,6 +254,15 @@ async function loadPdf(isFirstLaunch = false) {
     await new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(resolve)),
     );
+
+    // After an update, once the document has had a moment on screen.
+    if (!isFirstLaunch) {
+      setTimeout(() => {
+        maybeShowWhatsNew().catch((err) =>
+          console.warn("[Main] What's New check failed:", err),
+        );
+      }, 600);
+    }
 
     // Indexing runs after the first paint. The UI subtrees that depend on its
     // results subscribe to `index-ready` themselves.

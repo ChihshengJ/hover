@@ -1,0 +1,115 @@
+/* ===========================================
+   What's New dialog (src/ui/whats_new/whats_new.ts)
+   The shell is the file menu's modal (.file-menu-modal*); the Got it button
+   is the share dialog's (.share-btn*).
+   =========================================== */
+
+.whats-new-modal {
+  display: flex;
+  flex-direction: column;
+  max-width: 520px;
+}
+
+.file-menu-modal-content.whats-new-content {
+  flex: 1;
+  min-height: 0;
+  /* Header and footer together. */
+  max-height: calc(80vh - 130px);
+  padding: 4px 20px 8px;
+}
+
+.whats-new-release + .whats-new-release {
+  margin-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.whats-new-version {
+  margin: 16px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.whats-new-item {
+  padding: 16px 0;
+}
+
+.whats-new-item + .whats-new-item {
+  border-top: 1px solid var(--border-color);
+}
+
+/* The box holds the image's shape while it loads. --whats-new-ratio is the
+   image's width / height, set inline. The box fills the content width unless
+   that would make it taller than --whats-new-figure-max-h; then it narrows to
+   keep the ratio and is centred. */
+.whats-new-figure {
+  --whats-new-figure-max-h: 320px;
+  aspect-ratio: var(--whats-new-ratio);
+  width: min(100%, calc(var(--whats-new-figure-max-h) * (var(--whats-new-ratio))));
+  margin: 12px auto 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--bg-tertiary);
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+.whats-new-figure img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--transition-slow);
+}
+
+.whats-new-figure.loaded img {
+  opacity: 1;
+}
+
+.whats-new-title {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.whats-new-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.whats-new-empty {
+  margin: 16px 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.whats-new-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border-color);
+}
+
+.whats-new-notes {
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.whats-new-notes:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .whats-new-figure img {
+    transition: none;
+  }
+}

@@ -970,16 +970,6 @@ function detectBoundary(
 
   let isNewReference = false;
 
-  // console.log(
-  //   line,
-  //   isLargeGap,
-  //   isIndented,
-  //   wasIndented,
-  //   isAtFirstX,
-  //   isAfterShortLine,
-  //   isJustified
-  // );
-
   if (isLargeGap) {
     isNewReference = true;
   } else if (isBoundaryJump) {

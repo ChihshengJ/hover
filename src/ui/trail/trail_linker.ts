@@ -132,12 +132,6 @@ export class TrailLinker {
         timestamp: Date.now(),
       };
 
-      console.log("[Trail] Citation click captured:", {
-        fromTitle: displayTitle,
-        destinationTitle,
-        destinationUrl,
-        fragment: connection.destinationUrlFragment,
-      });
       await TrailStore.addPendingConnection(connection);
     } catch (err) {
       console.warn("[Trail] Failed to capture click:", err);
@@ -198,12 +192,6 @@ export class TrailLinker {
 
       if (!matched) return null;
 
-      console.log("[Trail] Matched pending connection:", {
-        from: matched.fromPaperDisplayTitle,
-        destinationTitle: matched.destinationTitle,
-        detectedTitle,
-      });
-
       // Remove the matched connection
       await TrailStore.removePendingConnection(matched.timestamp);
 
@@ -249,12 +237,6 @@ export class TrailLinker {
       );
       if (node) {
         const trail = this.trailStore.getTrail(trailId);
-        console.log(
-          "[Trail] Extended trail:",
-          trail.rootNode.displayTitle,
-          "→",
-          childNodeData.displayTitle,
-        );
         return { trail, node };
       }
     }
@@ -279,12 +261,6 @@ export class TrailLinker {
       childNodeData,
     );
 
-    console.log(
-      "[Trail] New trail:",
-      rootNodeData.displayTitle,
-      "→",
-      childNodeData.displayTitle,
-    );
     return { trail, node: childNodeData };
   }
 }

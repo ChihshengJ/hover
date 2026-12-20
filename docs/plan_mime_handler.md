@@ -123,6 +123,8 @@ For each case, record its behaviour against main:
 | Onboarding redirect | `onboarding.ts:793` sets `window.location.href`; inside a handler frame this navigates the frame |
 | Empty state / file menu reset | `window.location.href = window.location.pathname` (`empty_state.ts:54`, `file_menu.ts:463`) |
 | Keyboard shortcuts, focus, fullscreen, drag and drop | Still work if the viewer is a frame? |
+| Tab title | The paper's title, as on main (shows the URL in handler mode) |
+| Find in page | Matches only what's shown, not the top-document copy |
 | Chrome before 151 | Falls back to the current takeover |
 | alphaXiv installed after hover, and before | Who wins; hover's behaviour when it loses |
 
@@ -218,6 +220,8 @@ Same PDF, the article written through the viewer:
 | Top document, visually hidden | Ignores it; reads hover's frame, following the page in view | Only the URL |
 | Top document, visible | The dummy paper and the real one | The dummy paper (through a tab-analysis tool) |
 | Hover's frame, visually hidden | Both papers; follows the scroll | Only the URL |
+| Top document, off-screen (full size, `left:-10000px`) | The dummy paper | The dummy paper, in full ("not truncated"), and nothing of the real one |
+| Top document, behind hover's frame (full size, `z-index:-1`) | Both: the real paper from hover's frame, and the dummy as text "below the PDF iframe" that is "not visible in the viewport screenshot" | The dummy paper, in full |
 
 So far:
 - Gemini reads hover's frame, visually hidden text included. Since hover
@@ -227,6 +231,26 @@ So far:
 - ChatGPT never reads hover's frame. It reads the top document, but only
   visible text so far.
 - Gemini drops visually hidden text in the top document but keeps it in
-  hover's frame. Next: "offscreen" and "behind" (full-size layout, not
-  clipped) in the top document, to tell "drops clipped or tiny text" from
-  "drops anything not on screen".
+  hover's frame.
+- Both read top-document text that is laid out at full size but not on
+  screen, off to the side or under hover's frame. So what they drop is
+  clipped or 1px text, not off-screen text.
+
+**Q2 passes**, with the semantic copy written into the top document at full
+size (off-screen or behind hover's frame), not with the usual visually
+hidden CSS. That one placement reaches both assistants. Gemini also reads
+hover's own frame, but only the pages in view.
+
+Noticed along the way:
+- ChatGPT reports the tab title as empty, and `chrome.tabs` reports the URL as
+  the title. hover's frame sets `document.title` to the detected title, but in
+  handler mode that no longer reaches the tab. The content script could copy
+  it into the top document. Add to step 6.
+- To check in step 6: whether find in page (Cmd+F) matches the top-document
+  copy, which the user can't see; and whether screen readers read the copy
+  and hover's frame both. A fix for the second (`aria-hidden`) might also hide
+  it from the assistants.
+- The dummy text got flagged as synthetic by both, since it is. A real copy
+  of the paper wouldn't stand out that way, but Gemini kept it apart from
+  hover's frame ("an unrelated short stub"), so where the two disagree is
+  worth watching.

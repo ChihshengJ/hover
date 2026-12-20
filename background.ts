@@ -536,8 +536,8 @@ const PDF_MIME = "application/pdf";
 
 /**
  * Whether Chrome will open PDFs in hover's handler page. Says nothing about
- * whether another extension registered later wins the handler; in that case
- * hover stays silent (docs/plan_mime_handler.md, "Decided").
+ * whether another extension registered later wins the handler; hover then
+ * leaves the PDF to it.
  */
 async function isMimeHandlerActive(): Promise<boolean> {
   if (__TARGET__ !== "chrome") return false;
@@ -546,10 +546,9 @@ async function isMimeHandlerActive(): Promise<boolean> {
   }
   try {
     const { enabled } = await chrome.mimeHandler.getMimeHandlerOptions(PDF_MIME);
-    console.log("[Hover handler] handler options: enabled =", enabled);
     return enabled;
   } catch (e) {
-    console.warn("[Hover handler] getMimeHandlerOptions failed:", e);
+    console.warn("[Hover] getMimeHandlerOptions failed:", e);
     return false;
   }
 }
@@ -558,7 +557,6 @@ async function isMimeHandlerActive(): Promise<boolean> {
 async function syncMimeHandler(enabled?: boolean) {
   if (__TARGET__ !== "chrome") return;
   if (typeof chrome.mimeHandler?.setMimeHandlerOptions !== "function") {
-    console.log("[Hover handler] chrome.mimeHandler unavailable");
     return;
   }
   if (enabled === undefined) {
@@ -568,9 +566,8 @@ async function syncMimeHandler(enabled?: boolean) {
   }
   try {
     await chrome.mimeHandler.setMimeHandlerOptions(PDF_MIME, { enabled });
-    console.log("[Hover handler] set handler options: enabled =", enabled);
   } catch (e) {
-    console.warn("[Hover handler] setMimeHandlerOptions failed:", e);
+    console.warn("[Hover] setMimeHandlerOptions failed:", e);
   }
 }
 

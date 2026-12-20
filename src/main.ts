@@ -11,13 +11,11 @@ import { TrailOverlay } from "./ui/trail/trail_overlay.js";
 import {
   fetchPdfFromUrl,
   getIntendedUrl,
-  initHandlerMode,
   isExtensionContext,
   resolvePdfSource,
 } from "./platform/ingest.js";
 
-import { probeViewerStructure } from "./platform/handler_probe.js";
-import { startReaderStatus } from "./ui/reader_status.js";
+import { initHandlerMode, setTabTitle } from "./platform/pdf_handler.js";
 
 import type { LoadProgress } from "./platform/ingest.js";
 
@@ -102,7 +100,7 @@ async function constructViewer(
   const wm = new SplitWindowManager(el.wd, pdfmodel);
   await wm.initialize();
   const fileMenu = new FileMenu(wm);
-  document.title = pdfName.replace(/\.pdf$/i, "");
+  setTabTitle(pdfName.replace(/\.pdf$/i, ""));
   return { wm, fileMenu };
 }
 
@@ -156,7 +154,7 @@ async function runOnboarding(
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
     const { wm, fileMenu } = await constructViewer(pdfmodel, "Tutorial");
-    document.title = "Welcome to Hover - Tutorial";
+    setTabTitle("Welcome to Hover - Tutorial");
     await loadingOverlay.hide();
 
     await pdfmodel.buildIndex();
@@ -236,9 +234,7 @@ async function loadPdf(isFirstLaunch = false) {
     await pdfmodel.load(source.data, onProgress);
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
-    const { wm } = await constructViewer(pdfmodel, source.name);
-    // SPIKE (docs/plan_mime_handler.md, step 5b). Off unless switched on.
-    void startReaderStatus(pdfmodel, wm);
+    await constructViewer(pdfmodel, source.name);
 
     await loadingOverlay.hide();
     await new Promise((resolve) =>
@@ -251,7 +247,7 @@ async function loadPdf(isFirstLaunch = false) {
 
     const detectedTitle = await pdfmodel.getDocumentTitle();
     if (detectedTitle) {
-      document.title = detectedTitle;
+      setTabTitle(detectedTitle);
     }
 
     await initializeTrail(pdfmodel, detectedTitle, source.url);
@@ -298,8 +294,6 @@ async function main() {
     console.warn("[Main] Config.load failed — continuing with defaults:", err);
   }
   applyInitialNightMode();
-  // SPIKE: log the handler page's structure (docs/plan_mime_handler.md).
-  void probeViewerStructure();
   const isFirstLaunch = await OnboardingWalkthrough.isFirstLaunch();
   await loadPdf(isFirstLaunch);
 }

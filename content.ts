@@ -78,84 +78,6 @@
   }
 
   // ============================================
-  // SPIKE: handler structure probe (docs/plan_mime_handler.md, step 4)
-  // ============================================
-  // What this top-frame content script sees on a PDF, with or without
-  // Chrome's PDF handler: the document, its body, and the frames in it.
-  // Everything logs under "[Hover probe]".
-
-  const looksLikePdf =
-    document.contentType === "application/pdf" ||
-    /\.pdf(?:[?#]|$)|\/pdf\//i.test(window.location.href);
-
-  function describeElement(node: Element) {
-    const attrs: Record<string, string> = {};
-    for (const a of node.attributes) attrs[a.name] = a.value.slice(0, 200);
-    return {
-      tag: node.tagName.toLowerCase(),
-      attrs,
-      shadowRoot: node.shadowRoot ? "open" : null,
-      children: node.children.length,
-    };
-  }
-
-  function describeFrames() {
-    const out = [];
-    for (let i = 0; i < window.frames.length; i++) {
-      let href: string;
-      try {
-        href = window.frames[i].location.href;
-      } catch (e) {
-        href = `unreadable (${e instanceof Error ? e.name : e})`;
-      }
-      out.push({ index: i, href });
-    }
-    return out;
-  }
-
-  function probe(when: string) {
-    console.log(`[Hover probe] content script, ${when}:`, {
-      href: window.location.href,
-      isTop: window === window.top,
-      contentType: document.contentType,
-      readyState: document.readyState,
-      title: document.title,
-      bodyChildren: document.body
-        ? Array.from(document.body.children).map(describeElement)
-        : null,
-      embeds: Array.from(
-        document.querySelectorAll("embed, iframe, object"),
-      ).map(describeElement),
-      frames: describeFrames(),
-      // chrome.dom sees closed shadow roots too, where Chrome may attach the
-      // handler frame.
-      shadowRoots: ["documentElement", "body"].map((key) => {
-        const host = document[key as "documentElement" | "body"];
-        const root = host && chrome.dom?.openOrClosedShadowRoot?.(host);
-        return {
-          host: key,
-          mode: root ? root.mode : null,
-          children: root ? Array.from(root.children).map(describeElement) : [],
-        };
-      }),
-      html: document.documentElement?.outerHTML.slice(0, 1500),
-    });
-  }
-
-  if (looksLikePdf) {
-    probe("document_start");
-    const later = () => {
-      probe("DOMContentLoaded");
-      setTimeout(() => probe("DOMContentLoaded + 2 s"), 2000);
-    };
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", later, { once: true });
-    } else {
-      later();
-    }
-  }
-
-  // ============================================
   // On-Demand Fetch (for "Open Current Tab")
   // ============================================
 
@@ -163,6 +85,12 @@
     if (msg.type === "FETCH_PDF_FROM_PAGE") {
       findAndFetchPdf(window.location.href).then(sendResponse);
       return true;
+    }
+
+    // Chrome's PDF handler: the viewer is a frame inside this document, and
+    // only this document's title reaches the tab.
+    if (msg.type === "SET_TAB_TITLE" && window === window.top) {
+      document.title = msg.title;
     }
   });
 
@@ -353,7 +281,6 @@
       // Chrome 151+: Chrome opens the viewer for this response itself, so
       // don't download it again or navigate the tab away.
       if (detectResponse?.action === "handler") {
-        console.log("[Hover handler] content script stands down");
         restoreNativeViewer();
         return;
       }

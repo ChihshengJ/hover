@@ -13,6 +13,13 @@
  * answer involves this store.
  */
 
+import {
+  fallBackToNativeViewer,
+  getHandlerStream,
+  initHandlerMode,
+  isBypassed,
+} from "./pdf_handler.js";
+
 /** The hand-off record: bytes, a display name, and where they came from. */
 export interface PendingRecord {
   data: ArrayBuffer;
@@ -243,124 +250,25 @@ export function getDevUrl(): string | null {
 /**
  * The URL of the document this viewer was opened for: the original URL when
  * Chrome loaded the viewer as the PDF handler, else the `?url=` the extension
- * viewer was opened with, if any. Handler mode is only known once
+ * viewer was opened with, if any. Handler mode is known only once
  * `initHandlerMode()` has resolved; `loadPdf()` awaits it before anything
  * reads this.
  */
 export function getIntendedUrl(): string | null {
-  if (handlerStream) return handlerStream.originalUrl;
+  const stream = getHandlerStream();
+  if (stream) return stream.originalUrl;
   if (!isExtensionContext()) return getDevUrl();
   return new URLSearchParams(window.location.search).get("url");
 }
 
-// ============================================
-// Chrome 151+: the viewer as the PDF handler
-// ============================================
-// With `mime_types_handler` in the manifest, Chrome loads index.html for a PDF
-// response itself and gives it the bytes it already received, through a
-// stream URL that can be fetched once. The original URL stays in the address
-// bar. Before Chrome 151, and in the Firefox and Safari builds,
-// `chrome.mimeHandler` is undefined and none of this runs.
-//
-// SPIKE (docs/plan_mime_handler.md): everything below logs under
-// "[Hover handler]" so the findings can be read off the console.
-
-type StreamInfo = chrome.mimeHandler.StreamInfo;
-
-/** Set once `initHandlerMode()` finds that Chrome opened us as the handler. */
-let handlerStream: StreamInfo | null = null;
-let handlerProbe: Promise<StreamInfo | null> | null = null;
-
-/** How long to wait for `getStreamInfo()` before deciding we aren't a handler. */
-const STREAM_INFO_TIMEOUT_MS = 2000;
-
 /**
- * Ask Chrome whether this page was opened as the PDF handler. Memoized: the
- * answer can't change for the life of the page. Resolves null outside handler
- * mode, including in an ordinary `index.html?url=…` tab, where
- * `getStreamInfo()` is expected to reject.
- */
-export function initHandlerMode(): Promise<StreamInfo | null> {
-  handlerProbe ??= (async () => {
-    if (__TARGET__ !== "chrome" || !isExtensionContext()) return null;
-    if (typeof chrome.mimeHandler?.getStreamInfo !== "function") {
-      console.log("[Hover handler] chrome.mimeHandler unavailable");
-      return null;
-    }
-    try {
-      const info = await Promise.race([
-        chrome.mimeHandler.getStreamInfo(),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () => reject(new Error("getStreamInfo() timed out")),
-            STREAM_INFO_TIMEOUT_MS,
-          ),
-        ),
-      ]);
-      if (!info?.streamUrl) {
-        console.log("[Hover handler] no stream:", info);
-        return null;
-      }
-      console.log("[Hover handler] stream info:", info);
-      handlerStream = info;
-      return info;
-    } catch (e) {
-      console.log("[Hover handler] not a handler page:", e);
-      return null;
-    }
-  })();
-  return handlerProbe;
-}
-
-/** True once `initHandlerMode()` has found a stream. */
-export function isHandlerMode(): boolean {
-  return handlerStream !== null;
-}
-
-/**
- * Hand the document back to Chrome's own viewer. Chrome tears this frame down
- * after the call, so the promise never resolves when that works; it rejects if
- * the page is still here a few seconds later.
- */
-async function fallBackToNativeViewer(reason: string): Promise<never> {
-  console.warn("[Hover handler] falling back to the native viewer:", reason);
-  await chrome.mimeHandler.abortAndFallbackToNativeHandler();
-  await new Promise((resolve) => setTimeout(resolve, 3000));
-  throw new Error(`Chrome did not take the document back (${reason})`);
-}
-
-/**
- * Whether this load is "View original" (`#hover-bypass`, or a URL the File
- * menu registered with BYPASS_NEXT) and must go to Chrome's viewer.
- */
-async function isBypassed(originalUrl: string): Promise<boolean> {
-  if (originalUrl.includes("hover-bypass")) {
-    console.log("[Hover handler] bypass: marker in originalUrl");
-    return true;
-  }
-  try {
-    const res = await chrome.runtime.sendMessage({
-      type: "CONSUME_BYPASS",
-      url: originalUrl,
-    });
-    if (res?.bypass) {
-      console.log("[Hover handler] bypass: URL registered with BYPASS_NEXT");
-      return true;
-    }
-  } catch (e) {
-    console.warn("[Hover handler] CONSUME_BYPASS failed:", e);
-  }
-  return false;
-}
-
-/**
- * Read the document Chrome handed us. The stream can be fetched only once, so
- * this is the only read: the bytes then live in PDFium for the document's
- * life (see the plan's "Decided" section). Anything that goes wrong here hands
- * the document back to Chrome rather than showing an error.
+ * Read the document Chrome handed us as the PDF handler. The stream can be
+ * fetched only once, so this is the only read: the bytes then live in PDFium
+ * for the document's life. Anything that goes wrong hands the document back
+ * to Chrome rather than showing an error.
  */
 async function readHandlerStream(
-  stream: StreamInfo,
+  stream: chrome.mimeHandler.StreamInfo,
   onStatus: (message: string, fraction?: number) => void,
   onProgress?: (p: LoadProgress) => void,
 ): Promise<PendingRecord> {
@@ -370,8 +278,8 @@ async function readHandlerStream(
     return fallBackToNativeViewer("View original");
   }
 
-  // The popup's switch should already have disabled the handler through
-  // setMimeHandlerOptions; this covers the case where that didn't take.
+  // Switching hover off disables the handler; this covers a tab that was
+  // already loading when that happened.
   const { hoverEnabled = true } =
     await chrome.storage.local.get("hoverEnabled");
   if (!hoverEnabled) {
@@ -381,18 +289,13 @@ async function readHandlerStream(
   let data: ArrayBuffer;
   try {
     onStatus("Reading document...");
-    const started = performance.now();
     data = await fetchPdfFromUrl(streamUrl, onProgress);
-    console.log(
-      `[Hover handler] read ${data.byteLength} bytes from the stream in ` +
-        `${Math.round(performance.now() - started)} ms`,
-    );
   } catch (e) {
-    return fallBackToNativeViewer(`stream fetch failed: ${e}`);
+    return fallBackToNativeViewer(`reading the stream failed: ${e}`);
   }
 
   if (!hasPdfMagic(data)) {
-    return fallBackToNativeViewer("stream is not a PDF");
+    return fallBackToNativeViewer("the response is not a PDF");
   }
 
   return { data, name: nameFromUrl(originalUrl), url: originalUrl };
@@ -435,6 +338,8 @@ export async function resolvePdfSource({
   onStatus = () => {},
   onProgress,
 }: ResolveHooks = {}): Promise<PendingRecord | null> {
+  // The target check lets the Firefox and Safari builds drop the handler
+  // code, which uses an API they don't have.
   if (__TARGET__ === "chrome") {
     const stream = await initHandlerMode();
     if (stream) return readHandlerStream(stream, onStatus, onProgress);
@@ -443,7 +348,6 @@ export async function resolvePdfSource({
   const intendedUrl = getIntendedUrl();
 
   if (isExtensionContext()) {
-
     let pending = await consumePendingPdf();
 
     // A file: URL skips the background hand-off: the service worker can't read

@@ -107,6 +107,30 @@ script can write into, Q2 fails and we stop there.
 - A second variant runs only if the first fails, to tell "can't read the
   document" from "drops hidden text": the same article shown visibly.
 
+### 5b. Reader status region (Gemini only)
+Replaces the dummy article (see "Decided", 2026-12-20). hover keeps one
+visually hidden region in its own frame, rewritten as the reader moves. It
+holds:
+- the page in view and the section it falls in;
+- the section headings, with their pages;
+- the last citation popup the reader opened: its marker, its page, and the
+  reference text;
+- the reader's highlights, underlines and drawings: page, colour, the
+  highlighted text and the note.
+
+It holds no parsed text of the paper and no metadata. Nothing goes into the
+top document, so the content script and messaging aren't involved.
+
+The user checks, in one Gemini conversation:
+- which section the reader is in, after scrolling to another one between
+  asks;
+- what the last opened citation refers to, after the popup has closed;
+- what the reader highlighted or noted, before and after adding a highlight.
+
+And once more in an `index.html?url=…` tab (the structure main has: hover
+is the top-level document at a `chrome-extension://` URL, no handler), to
+see whether the region depends on handler mode.
+
 ### 6. Takeover checklist (Q1)
 For each case, record its behaviour against main:
 
@@ -126,7 +150,7 @@ For each case, record its behaviour against main:
 | Empty state / file menu reset | `window.location.href = window.location.pathname` (`empty_state.ts:54`, `file_menu.ts:463`) |
 | Keyboard shortcuts, focus, fullscreen, drag and drop | Still work if the viewer is a frame? |
 | Tab title | The paper's title, as on main (shows the URL in handler mode) |
-| Find in page | Matches only what's shown, not the top-document copy |
+| Find in page | Matches only what's shown, not the status region |
 | Chrome before 151 | Falls back to the current takeover |
 | alphaXiv installed after hover, and before | Who wins; hover's behaviour when it loses |
 
@@ -156,10 +180,30 @@ For each case, record its behaviour against main:
   take it over again. So in handler mode, the viewer must check `originalUrl`
   for the marker and call `abortAndFallbackToNativeHandler()`. Add this to
   the step 6 "Use default viewer" case.
+- Assistants: focus on Gemini in Chrome only (2026-12-20). ChatGPT finds the
+  paper on its own from the URL, so a copy for it adds nothing, and nothing
+  goes into the top document.
+- No copy of the paper's text for assistants (2026-12-20). The region is
+  static between reads and can't be queried, and the reader may open any
+  PDF: one with personal details, or a whole book that the assistant would
+  then read in full. Gemini already reads the pages in view from hover's
+  frame.
+- No metadata either (2026-12-20): it says little about the content and
+  would pull the assistant off it.
+- What hover gives Gemini is the reader's state, which Gemini can't see on
+  its own: sections, the last opened citation, and annotations (step 5b).
+  It goes in hover's own frame, where Gemini reads visually hidden text and
+  re-reads on each ask.
 
 ## Open questions
-- If Q2 passes, does Chrome's Gemini prefer its own PDF reading of the
-  response over the page's DOM?
+- Does Gemini pick up a region that changed between two asks in the same
+  conversation? Following the scroll suggests it re-reads the frame, but
+  that was the visible text layer.
+- Does Gemini read hover the same way on main, where hover is the top-level
+  document at a `chrome-extension://` URL? If so, the status region doesn't
+  need the handler, and Q1 and the region are separate decisions.
+- Screen readers read the region too. The sections and annotations may help
+  there; the last citation may be noise.
 
 ## Findings
 
@@ -242,6 +286,9 @@ So far:
 size (off-screen or behind hover's frame), not with the usual visually
 hidden CSS. That one placement reaches both assistants. Gemini also reads
 hover's own frame, but only the pages in view.
+
+We don't use the top-document placement: see "Decided" (2026-12-20) and
+step 5b.
 
 Noticed along the way:
 - ChatGPT reports the tab title as empty, and `chrome.tabs` reports the URL as

@@ -107,16 +107,20 @@ script can write into, Q2 fails and we stop there.
 - A second variant runs only if the first fails, to tell "can't read the
   document" from "drops hidden text": the same article shown visibly.
 
-### 5b. Reader status region (Gemini only)
+### 5b. Agent context section (Gemini only)
 Replaces the dummy article (see "Decided", 2026-12-20). hover keeps one
-visually hidden region in its own frame, rewritten as the reader moves. It
-holds:
-- the page in view and the section it falls in;
+visually hidden section in its own frame (`src/ui/agent_context.ts`),
+rebuilt as its contents change. It holds a short note to the assistant on
+how to use it, then:
 - the section headings, with their pages;
+- the paper trail: the paper this one was opened from and through which
+  reference, the trail before that, and the papers opened from this one;
 - the last citation popup the reader opened: its marker, its page, and the
-  reference text;
+  reference text (the end of it, if long);
 - the reader's highlights, underlines and drawings: page, colour, the
   highlighted text and the note.
+
+The page in view was dropped: Gemini already follows the scroll.
 
 It holds no parsed text of the paper and no metadata. Nothing goes into the
 top document, so the content script and messaging aren't involved.
@@ -143,14 +147,14 @@ For each case, record its behaviour against main:
 | Local `file://` PDF, file access off | Opens without the permission prompt |
 | Reload, back/forward | Comes back in hover; scroll position? |
 | "Use default viewer" | `abortAndFallbackToNativeHandler()` replaces `bypassUrls` |
-| hover switched off in the popup | `setMimeHandlerOptions({ enabled: false })` mirrors `hoverEnabled` |
+| hover switched off in the popup | `setMimeHandlerOptions({ enabled: false })` mirrors `hoverEnabled`; the active handler tab reloads into Chrome's viewer |
 | Incognito | Options are per profile |
-| Trails: open a cited paper | `trail_overlay.ts:657` builds an `index.html` URL; does it still work, and in which tab? |
-| Onboarding redirect | `onboarding.ts:793` sets `window.location.href`; inside a handler frame this navigates the frame |
-| Empty state / file menu reset | `window.location.href = window.location.pathname` (`empty_state.ts:54`, `file_menu.ts:463`) |
+| Trails: open a cited paper, and jump to a paper from the trail | The jump finds a handler tab by the paper's own URL |
+| Onboarding redirect | Navigates the tab (`navigateTab`), not the frame |
+| Opening a file from the file menu or the empty state | Opens `index.html` in the tab (`reopenViewer`), not in the frame |
 | Keyboard shortcuts, focus, fullscreen, drag and drop | Still work if the viewer is a frame? |
-| Tab title | The paper's title, as on main (shows the URL in handler mode) |
-| Find in page | Matches only what's shown, not the status region |
+| Tab title | The paper's title, as on main (set through the content script in the wrapper) |
+| Find in page | Matches only what's shown, not the agent context |
 | Chrome before 151 | Falls back to the current takeover |
 | alphaXiv installed after hover, and before | Who wins; hover's behaviour when it loses |
 
@@ -180,6 +184,12 @@ For each case, record its behaviour against main:
   take it over again. So in handler mode, the viewer must check `originalUrl`
   for the marker and call `abortAndFallbackToNativeHandler()`. Add this to
   the step 6 "Use default viewer" case.
+- This branch becomes the PR (2026-12-20), with two parts: on Chrome, the
+  handler takes PDFs over, so each is downloaded once; and in every build,
+  the agent context section (step 5b). The probes and the switches that
+  turned the spike's code on are gone. The paper's abstract goes into the
+  agent context in a separate PR: the analysis finds where the abstract
+  starts, not its text.
 - Assistants: focus on Gemini in Chrome only (2026-12-20). ChatGPT finds the
   paper on its own from the URL, so a copy for it adds nothing, and nothing
   goes into the top document.
@@ -196,14 +206,16 @@ For each case, record its behaviour against main:
   re-reads on each ask.
 
 ## Open questions
-- Does Gemini pick up a region that changed between two asks in the same
-  conversation? Following the scroll suggests it re-reads the frame, but
-  that was the visible text layer.
-- Does Gemini read hover the same way on main, where hover is the top-level
-  document at a `chrome-extension://` URL? If so, the status region doesn't
-  need the handler, and Q1 and the region are separate decisions.
-- Screen readers read the region too. The sections and annotations may help
-  there; the last citation may be noise.
+- Does Gemini pick up an agent context that changed between two asks in the
+  same conversation? Following the scroll suggests it re-reads the frame,
+  but that was the visible text layer.
+- Does Gemini read the agent context in an `index.html` tab, where hover is
+  the top-level document at a `chrome-extension://` URL (before Chrome 151,
+  or after "Open current tab")? The section is in every build either way.
+- Does Gemini treat the note to the assistant as a prompt injection and
+  distrust the section? Hidden text that addresses an assistant is what
+  injection defences look for.
+- Screen readers read the section too, the note to the assistant included.
 
 ## Findings
 

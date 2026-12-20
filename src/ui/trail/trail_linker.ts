@@ -11,6 +11,7 @@ import {
   extractUrlFragment,
 } from "./trail_store.js";
 
+import { getIntendedUrl } from "../../platform/ingest.js";
 import type { PDFDocumentModel } from "../../model/doc.js";
 import type { PendingConnection, TrailNode } from "./trail_store.js";
 const PENDING_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -116,7 +117,7 @@ export class TrailLinker {
       const referenceText = popupEl.dataset.reference || "";
       const fromPaperUrl =
         this.originalUrl ||
-        new URLSearchParams(window.location.search).get("url") ||
+        getIntendedUrl() ||
         "";
 
       const connection: PendingConnection = {
@@ -231,7 +232,7 @@ export class TrailLinker {
       displayTitle: detectedTitle || "Untitled",
       url:
         this.originalUrl ||
-        new URLSearchParams(window.location.search).get("url") ||
+        getIntendedUrl() ||
         "",
       referenceText: connection.referenceText || null,
       openedAt: Date.now(),

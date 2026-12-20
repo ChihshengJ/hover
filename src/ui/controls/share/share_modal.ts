@@ -14,6 +14,7 @@ import { createZoteroTab } from "./zotero_tab.js";
 import { createLocalTab } from "./local_tab.js";
 import { createPrintPanel } from "./print_panel.js";
 import { Config } from "../../settings/config.js";
+import { getIntendedUrl } from "../../../platform/ingest.js";
 
 import type { PDFDocumentModel } from "../../../model/doc.js";
 
@@ -67,7 +68,7 @@ const ICONS = {
 export function shareableUrl(): string | null {
   const url =
     document.documentElement.dataset.hoverOriginalUrl ||
-    new URLSearchParams(window.location.search).get("url");
+    getIntendedUrl();
 
   // A file: URL only resolves on this machine, so there's nothing to share.
   if (!url || !/^https?:/i.test(url)) return null;

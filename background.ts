@@ -121,6 +121,21 @@ async function fetchPdfBuffer(
   return combined.buffer;
 }
 
+/**
+ * Take a URL out of `bypassUrls`, matching it with or without the
+ * `#hover-bypass` marker the File menu adds for "View original".
+ */
+function consumeBypass(url: string): boolean {
+  const bare = url.replace(/[#&]hover-bypass$/, "");
+  for (const candidate of [url, bare]) {
+    if (bypassUrls.has(candidate)) {
+      bypassUrls.delete(candidate);
+      return true;
+    }
+  }
+  return false;
+}
+
 // ============================================
 // Message Handlers
 // ============================================
@@ -130,6 +145,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     bypassUrls.add(message.url);
     setTimeout(() => bypassUrls.delete(message.url), 5000);
     sendResponse({ success: true });
+    return true;
+  }
+
+  if (message.type === "CONSUME_BYPASS") {
+    // Handler mode (Chrome 151+): the viewer asks whether this load is "View
+    // original", since the handler takes the new request over again.
+    sendResponse({ bypass: consumeBypass(message.url) });
     return true;
   }
 

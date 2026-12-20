@@ -11,6 +11,7 @@ import { TrailOverlay } from "./ui/trail/trail_overlay.js";
 import {
   fetchPdfFromUrl,
   getIntendedUrl,
+  initHandlerMode,
   isExtensionContext,
   resolvePdfSource,
 } from "./platform/ingest.js";
@@ -193,6 +194,9 @@ async function loadPdf(isFirstLaunch = false) {
   let pdfmodel: PDFDocumentModel | null = null;
 
   try {
+    // getIntendedUrl() only knows the original URL in handler mode once this
+    // has resolved.
+    await initHandlerMode();
     const intendedUrl = getIntendedUrl();
 
     if (isFirstLaunch && intendedUrl) {

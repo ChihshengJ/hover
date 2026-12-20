@@ -6,7 +6,7 @@ import { OnboardingWalkthrough } from "../settings/onboarding.js";
 import { Settings } from "../settings/settings.js";
 import { Config } from "../settings/config.js";
 import { requestThrottle } from "./request_throttle.js";
-import { ingestFile } from "../../platform/ingest.js";
+import { getIntendedUrl, ingestFile } from "../../platform/ingest.js";
 import { parseFetchedHtml } from "../../platform/parse_html.js";
 import {
   openPrintModal,
@@ -550,7 +550,7 @@ export class FileMenu {
   #viewOriginal() {
     const url =
       document.documentElement.dataset.hoverOriginalUrl ||
-      new URLSearchParams(window.location.search).get("url");
+      getIntendedUrl();
 
     if (!url) {
       this.#showToast("No source URL available for this document");

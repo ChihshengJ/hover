@@ -1,5 +1,9 @@
 import { requestThrottle } from "./request_throttle.js";
 import { parseFetchedHtml } from "../../platform/parse_html.js";
+import {
+  buildScholarQuery,
+  joinLineBreakHyphens,
+} from "../../analysis/scholar_query.js";
 
 import type {
   Citation,
@@ -370,7 +374,10 @@ export class CitationPopup {
     this.popup.dataset.positionedAbove = String(positionedAbove);
   }
 
-  renderContent(text: string) {
+  renderContent(rawText: string) {
+    // Every source of reference text joins PDF lines with a space, which
+    // leaves a word hyphenated at a line break as `faithful ness`.
+    const text = joinLineBreakHyphens(rawText);
     this.popup.className = "citation-popup";
     this.reference = text;
     this.popup.dataset.reference = text;
@@ -605,13 +612,16 @@ export class CitationPopup {
       try {
         // Check if we're in extension context
         if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          // Search by the title, not the whole entry: authors and venue
+          // crowd it out of the words Scholar reads.
+          const { query } = buildScholarQuery(this.reference);
           // Use requestThrottle to deduplicate and rate-limit requests
           const response = await requestThrottle.fetch(
-            `abstract:${this.reference}`,
+            `abstract:${query}`,
             async () => {
               return chrome.runtime.sendMessage({
                 type: "FETCH_SCHOLAR",
-                query: this.reference,
+                query,
               });
             },
             (r) => r?.success && r?.data,
@@ -742,7 +752,8 @@ export class CitationPopup {
     const searchBtn = document.createElement("a");
     searchBtn.className = "scholar-search-btn";
     searchBtn.textContent = "Search on Google Scholar";
-    searchBtn.href = `https://scholar.google.com/scholar?q=${encodeURIComponent(this.reference)}&hl=en`;
+    const { query } = buildScholarQuery(this.reference);
+    searchBtn.href = `https://scholar.google.com/scholar?q=${encodeURIComponent(query)}&hl=en`;
     searchBtn.target = "_blank";
     searchBtn.rel = "noopener noreferrer";
     errorWrapper.appendChild(searchBtn);

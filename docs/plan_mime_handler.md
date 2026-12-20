@@ -192,3 +192,41 @@ never written. What the assistants said is still worth recording:
 The article now comes from the viewer, which sends it to the top frame by
 `chrome.tabs.sendMessage(tabId, …, { frameId: 0 })`, or writes it into its
 own frame (`probeArticle: "viewer-hidden"`).
+
+### Step 4, second probe
+- The viewer is not the top document: `window.top !== window`,
+  `ancestorOrigins` is `["https://arxiv.org"]`, `frameElement` is null and
+  `top.location` throws a SecurityError (cross-origin).
+- `location.href` is `chrome-extension://…/index.html` with no query, and
+  `history.length` is 1. `document.referrer` is empty.
+- `streamUrl` is `chrome-extension://…/<uuid>`, `embedded` is false.
+- `chrome.tabs.get(tabId)` and `chrome.tabs.getCurrent()` both report the
+  PDF's https URL as the tab's URL, with the URL as the title.
+- `<body>` of the top document has a closed shadow root (seen through
+  `chrome.dom.openOrClosedShadowRoot`) holding
+  `<iframe type="application/pdf" src="about:blank" name=… internalid=…
+  style="border:0;position:absolute;top:0;left:0;width:100%;height:100%"
+  allow="fullscreen *">` and a `<slot>`. This is the same wrapper Chrome
+  uses for its own PDF viewer. Light-DOM children of `<body>`, like the
+  dummy article, are slotted after the iframe.
+
+### Step 5: assistants
+Same PDF, the article written through the viewer:
+
+| Article | Gemini in Chrome | ChatGPT extension |
+|---|---|---|
+| Top document, visually hidden | Ignores it; reads hover's frame, following the page in view | Only the URL |
+| Top document, visible | The dummy paper and the real one | The dummy paper (through a tab-analysis tool) |
+| Hover's frame, visually hidden | Both papers; follows the scroll | Only the URL |
+
+So far:
+- Gemini reads hover's frame, visually hidden text included. Since hover
+  renders text layers only near the viewport, it sees the pages in view. A
+  hidden full-text copy in hover's own frame would reach it, and needs
+  nothing in the top document.
+- ChatGPT never reads hover's frame. It reads the top document, but only
+  visible text so far.
+- Gemini drops visually hidden text in the top document but keeps it in
+  hover's frame. Next: "offscreen" and "behind" (full-size layout, not
+  clipped) in the top document, to tell "drops clipped or tiny text" from
+  "drops anything not on screen".

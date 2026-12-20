@@ -8,6 +8,7 @@ import { Config } from "../settings/config.js";
 import { requestThrottle } from "./request_throttle.js";
 import { getIntendedUrl, ingestFile } from "../../platform/ingest.js";
 import { parseFetchedHtml } from "../../platform/parse_html.js";
+import { reopenViewer } from "../../platform/pdf_handler.js";
 import {
   openPrintModal,
   openSaveModal,
@@ -459,8 +460,8 @@ export class FileMenu {
 
     try {
       await ingestFile(file);
-      // Reload the page to reinitialize with the new PDF.
-      window.location.href = window.location.pathname;
+      // Reopen the viewer to reinitialize with the new PDF.
+      reopenViewer();
     } catch (error) {
       console.error("Error loading file:", error);
       this.#showToast("Failed to load PDF file");

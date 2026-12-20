@@ -1,4 +1,5 @@
 import { ingestFile } from "../../platform/ingest.js";
+import { reopenViewer } from "../../platform/pdf_handler.js";
 
 /**
  * Viewer empty state — shown when the viewer opens with no PDF to display
@@ -50,8 +51,8 @@ export class EmptyState {
       if (!file) return;
       try {
         await ingestFile(file);
-        // Reload the viewer so it drains the pending store and renders.
-        window.location.href = window.location.pathname;
+        // Reopen the viewer so it drains the pending store and renders.
+        reopenViewer();
       } catch (err) {
         console.error("[Hover] Failed to open PDF:", err);
       }

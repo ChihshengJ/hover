@@ -49,12 +49,28 @@ export function initHandlerMode(): Promise<StreamInfo | null> {
       ]);
       if (!info?.streamUrl) return null;
       handlerStream = info;
+      reloadWhenSwitchedOff(info.tabId);
       return info;
     } catch {
       return null;
     }
   })();
   return handlerCheck;
+}
+
+/**
+ * Switching hover off in the popup sends the active viewer tab back to the
+ * PDF. The popup finds a viewer tab by its index.html URL, which a handler
+ * tab doesn't have, so the handler frame hears the switch itself and reloads
+ * its tab, which Chrome's viewer then opens.
+ */
+function reloadWhenSwitchedOff(tabId: number): void {
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type !== "TOGGLE_HOVER" || message.enabled) return;
+    void chrome.tabs.get(tabId).then((tab) => {
+      if (tab.active) void chrome.tabs.reload(tabId);
+    });
+  });
 }
 
 /** The stream Chrome handed us, once `initHandlerMode()` has found one. */

@@ -89,6 +89,8 @@ export class PDFDocumentModel {
   document: PdfiumDocument | null = null;
   /** getPageTextBoxes results, by 0-based page index. */
   #textBoxes = new Map<number, Float32Array>();
+  /** getPageCharLayout results, by 0-based page index. */
+  #charLayouts = new Map<number, PageCharLayout>();
   // imageExtractor: PdfiumImageExtractor | null = null;
 
   indexingState: "pending" | "running" | "complete" = "pending";
@@ -301,6 +303,22 @@ export class PDFDocumentModel {
     return boxes;
   }
 
+  /**
+   * Cached characters and boxes for text selection; null with no document
+   * open.
+   *
+   * @param pageIndex 0-based
+   */
+  getPageCharLayout(pageIndex: number): PageCharLayout | null {
+    if (!this.document) return null;
+    let layout = this.#charLayouts.get(pageIndex);
+    if (!layout) {
+      layout = this.document.extractSelectionChars(pageIndex);
+      this.#charLayouts.set(pageIndex, layout);
+    }
+    return layout;
+  }
+
   // ============================================================================
   // Subscribers
   // ============================================================================
@@ -506,6 +524,7 @@ export class PDFDocumentModel {
       this.document.close();
       this.document = null;
       this.#textBoxes.clear();
+      this.#charLayouts.clear();
       // this.imageExtractor = null;
     }
 

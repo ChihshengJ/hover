@@ -12,11 +12,12 @@
  * Which to call:
  *   custom drag — control, handle, resizer, pan, drawing, region select
  *     -> beginDragGesture(), or onPointerDrag() for the common drag shape
- *   selection we compute in JS (nearest_span_selection.ts)
+ *   text selection, which Hover computes (selection/selection_manager.ts)
  *     -> beginCustomSelectionGesture(); the `user-select: none` blanket is
- *        omitted, since it would block our own programmatic ranges
- *   native browser selection (pointerdown on a .textLayer span)
- *     -> claim nothing; TextSelectionManager constrains it via endOfContent
+ *        omitted, since it would block the native selection the manager
+ *        writes onto the text layer
+ *
+ * The browser's own selection never runs on a page.
  *
  * Both claim functions must be called synchronously from `pointerdown` — the
  * last point that precedes `mousedown` on every engine. Each returns an

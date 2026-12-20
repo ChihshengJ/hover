@@ -24,7 +24,7 @@ import type {
 import type {
   SelectionRect,
   TextSelectionRecord,
-} from "../../viewer/text_manager.js";
+} from "../../viewer/selection/selection_manager.js";
 
 /** What the toolbar reports the user picked. */
 export interface AnnotationChoice {
@@ -142,8 +142,7 @@ export class AnnotationManager {
   }
 
   #hasActiveSelection() {
-    const selection = document.getSelection();
-    return selection && selection.rangeCount > 0 && !selection.isCollapsed;
+    return this.#host.hasSelection();
   }
 
   #checkForNewSelection() {
@@ -158,10 +157,8 @@ export class AnnotationManager {
     // Store the selection data
     this.#pendingSelection = selectionData;
 
-    // Get selection bounding rect - use a visible rect for cross-page selections
-    const selection = document.getSelection();
-    const range = selection.getRangeAt(0);
-    const rect = this.#getVisibleSelectionRect(range);
+    // A rect in the viewport, for a selection across pages.
+    const rect = this.#host.getSelectionClientRect();
 
     if (!rect) return;
 
@@ -172,44 +169,6 @@ export class AnnotationManager {
       onComment: () => this.#showCommentInputForNewAnnotation(rect),
       onCopy: () => this.#copySelectionText(),
     });
-  }
-
-  /**
-   * Get a selection rect that's visible in the viewport.
-   * For cross-page selections, getBoundingClientRect() returns a huge rect
-   * spanning all pages, which positions the toolbar off-screen.
-   * Instead, find the first client rect that's visible in the viewport for annotation toolbar's position
-   */
-  #getVisibleSelectionRect(range: Range): DOMRect {
-    const clientRects = Array.from(range.getClientRects());
-    if (clientRects.length === 0) {
-      return range.getBoundingClientRect();
-    }
-
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-
-    const visibleRects = clientRects.filter((rect) => {
-      if (
-        rect.width > viewportWidth * 0.95 &&
-        rect.height > viewportHeight * 0.3
-      ) {
-        return false;
-      }
-      // Check if rect is in viewport
-      return (
-        rect.bottom > 0 &&
-        rect.top < viewportHeight &&
-        rect.right > 0 &&
-        rect.left < viewportWidth &&
-        rect.width > 0 &&
-        rect.height > 0
-      );
-    });
-    if (visibleRects.length === 0) {
-      return range.getBoundingClientRect();
-    }
-    return visibleRects[0];
   }
 
   /**
@@ -260,7 +219,7 @@ export class AnnotationManager {
         pageRanges,
       });
 
-      document.getSelection()?.removeAllRanges();
+      this.#host.clearSelection();
       this.#pendingSelection = null;
 
       this.#toolbar.hide();

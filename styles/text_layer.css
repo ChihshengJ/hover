@@ -1,95 +1,82 @@
+/* ===========================================
+   Text layer: the DOM mirror of a page's text
+   ===========================================
+   One transparent span per line (src/viewer/selection/text_mirror.ts), for
+   screen readers and for the native selection the selection manager writes
+   after each gesture. It takes no pointer events: selection hit-tests
+   against PDFium's char boxes, not against these spans. The exception is a
+   right-click (.context-hit), so the browser's context menu finds the
+   selected text under the pointer. See docs/text_selection.md. */
+
 .textLayer {
   position: absolute;
   text-align: initial;
   inset: 0;
   overflow: clip;
-  opacity: 1;
   line-height: 1;
   text-size-adjust: none;
   forced-color-adjust: none;
-  transform-origin: 0 0;
-  caret-color: CanvasText;
-  font-family: "Times New Rome", serif;
+  font-family: sans-serif;
+  pointer-events: none;
   z-index: 2;
-}
-
-.textLayer.highlighting {
-  touch-action: none;
-}
-
-.textLayer :is(span, br) {
-  color: transparent;
-  position: absolute;
-  white-space: pre;
-  cursor: text;
-  transform-origin: 0% 0%;
-  line-height: 1;
-  pointer-events: all;
-}
-
-/* Font scaling system to bypass browser minimum font size */
-.textLayer {
-  --min-font-size: 1;
-  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
-  --min-font-size-inv: calc(1 / var(--min-font-size));
-}
-
-.textLayer > :not(.markedContent),
-.textLayer .markedContent span:not(.markedContent) {
-  z-index: 1;
-  --font-height: 0;
-  font-size: calc(var(--text-scale-factor) * var(--font-height));
-  --scale-x: 1;
-  --rotate: 0deg;
-  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
-    scale(var(--min-font-size-inv));
-}
-
-.textLayer .markedContent {
-  display: contents;
+  --text-scale: 1;
 }
 
 .textLayer span {
-  padding: 0.1em 0;
-  margin: -0.1em 0;
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  line-height: 1;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+/* From a right-click until its context menu has been built. */
+.pane-scroll-area.context-hit .textLayer span {
+  pointer-events: auto;
+}
+
+/* The native selection is written here for the browser to read, not to be
+   seen: the selection layer paints what is selected. */
+.textLayer ::selection {
+  background: transparent;
   color: transparent;
 }
 
-.textLayer span[role="img"] {
-  -webkit-user-select: none;
-  user-select: none;
-  cursor: default;
+/* ===========================================
+   Selection layer: the painted selection
+   =========================================== */
+
+.selectionLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
 }
 
-/* Selection highlighting */
-.textLayer ::selection {
+.selectionLayer > div {
+  position: absolute;
   background: color-mix(in srgb, AccentColor, transparent 75%);
 }
 
-/* Fallback for browsers without color-mix */
 @supports not (background: color-mix(in srgb, AccentColor, transparent 75%)) {
-  .textLayer ::selection {
+  .selectionLayer > div {
     background: rgba(0, 0, 255, 0.25);
   }
 }
 
-/* Prevent br elements from showing selection background */
-.textLayer br::selection {
-  background: transparent;
+@media screen and (forced-colors: active) {
+  .selectionLayer > div {
+    background: Highlight;
+    opacity: 0.4;
+  }
 }
 
-.textLayer .endOfContent {
-  display: block;
-  position: absolute;
-  inset: 100% 0 0;
-  z-index: 0;
-  cursor: default;
-  -webkit-user-select: none; /* Safari < 18.4 ignores unprefixed user-select */
-  user-select: none;
-}
-
-.textLayer.selecting .endOfContent {
-  top: 0;
+/* I-beam over text, and for the whole of a selection drag. */
+.page-rotate-inner.over-text,
+.pane-scroll-area.text-selecting,
+.pane-scroll-area.text-selecting * {
+  cursor: text;
 }
 
 /* ===========================================

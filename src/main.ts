@@ -16,6 +16,8 @@ import {
   resolvePdfSource,
 } from "./platform/ingest.js";
 
+import { probeViewerStructure } from "./platform/handler_probe.js";
+
 import type { LoadProgress } from "./platform/ingest.js";
 
 import "../styles/index.css";
@@ -293,6 +295,8 @@ async function main() {
     console.warn("[Main] Config.load failed — continuing with defaults:", err);
   }
   applyInitialNightMode();
+  // SPIKE: log the handler page's structure (docs/plan_mime_handler.md).
+  void probeViewerStructure();
   const isFirstLaunch = await OnboardingWalkthrough.isFirstLaunch();
   await loadPdf(isFirstLaunch);
 }

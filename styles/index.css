@@ -28,6 +28,7 @@
 @import "./loading_overlay.css" layer(components);
 @import "./image_modal.css" layer(components);
 @import "./onboarding.css" layer(components);
+@import "./whats_new.css" layer(components);
 @import "./settings.css" layer(components);
 @import "./color_settings.css" layer(components);
 @import "./action_button.css" layer(components);

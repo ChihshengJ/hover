@@ -325,6 +325,70 @@
       });
   }
 
+  // ============================================
+  // SPIKE: dummy article for assistants (docs/plan_mime_handler.md, step 5)
+  // ============================================
+  // Writes an invented paper into the top document, so we can see whether
+  // Gemini in Chrome or the ChatGPT extension read it. Off unless switched on
+  // from the service worker console:
+  //   chrome.storage.local.set({ probeArticle: "hidden" })   // or "visible"
+  //   chrome.storage.local.remove("probeArticle")            // off again
+
+  const VISUALLY_HIDDEN =
+    "position:absolute;width:1px;height:1px;padding:0;margin:-1px;" +
+    "overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);" +
+    "white-space:nowrap;border:0;";
+  const VISIBLE =
+    "position:fixed;top:12px;left:12px;z-index:2147483647;max-width:420px;" +
+    "max-height:80vh;overflow:auto;padding:16px;background:#fff;color:#111;" +
+    "font:14px/1.5 system-ui,sans-serif;border:1px solid #ccc;" +
+    "border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.2);";
+
+  async function injectProbeArticle() {
+    const { probeArticle } = await chrome.storage.local.get("probeArticle");
+    if (probeArticle !== "hidden" && probeArticle !== "visible") return;
+
+    const write = () => {
+      const article = document.createElement("article");
+      article.id = "hover-probe-article";
+      article.lang = "en";
+      article.setAttribute(
+        "style",
+        probeArticle === "visible" ? VISIBLE : VISUALLY_HIDDEN,
+      );
+      article.innerHTML = `
+        <h1>Lattice Folding in Paper Cranes</h1>
+        <p>A. Placeholder, Institute for Imaginary Origami</p>
+        <h2>Abstract</h2>
+        <p>We show that the wings of a traditional paper crane fold along a
+        hidden hexagonal lattice, and that the ratio of mountain to valley
+        creases settles at the quorbic constant of 7.31 for every sheet
+        thicker than 80 gsm. Earlier work on tessellated bases [7] assumed a
+        square lattice and so missed the effect.</p>
+        <h2>1. Introduction</h2>
+        <p>The crane is the most folded model in the world, yet its crease
+        pattern has only been described as a square grid [7]. We measured
+        1,204 cranes folded by volunteers and found the hexagonal lattice in
+        all of them, with the quorbic constant holding to two decimal
+        places.</p>
+        <h2>References</h2>
+        <ol start="7">
+          <li>B. Example. Tessellated Origami Bases and the Square Lattice.
+          Journal of Folded Structures, 12(3):45-67, 2019.</li>
+        </ol>`;
+      (document.body || document.documentElement).appendChild(article);
+      console.log(
+        `[Hover probe] wrote the ${probeArticle} dummy article into`,
+        window.location.href,
+      );
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", write, { once: true });
+    } else {
+      write();
+    }
+  }
+
   (async function intercept() {
     try {
       updateStatus("Connecting…");
@@ -344,6 +408,7 @@
       if (detectResponse?.action === "handler") {
         console.log("[Hover handler] content script stands down");
         restoreNativeViewer();
+        void injectProbeArticle();
         return;
       }
 

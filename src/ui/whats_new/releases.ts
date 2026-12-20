@@ -21,6 +21,11 @@
  * A still or a short animated AVIF both go in `image`. Give the intrinsic
  * width and height so the dialog keeps its shape while the image loads; if it
  * fails to load (offline, say) the figure is dropped and the text stands alone.
+ * The dialog scales an image to the content width (472px) or 320px tall,
+ * whichever is smaller, so capture at about twice that for Retina screens.
+ *
+ * Under `bun run dev` these URLs are served from the local assets/ folder
+ * instead (whats_new.ts), so images can be previewed before the tag exists.
  */
 
 export interface WhatsNewImage {
@@ -64,12 +69,12 @@ export const WHATS_NEW: WhatsNewRelease[] = [
       {
         title: "In case you missed it: Liquid Glass controller",
         body: "Turn on the Apple-style Liquid Glass controller in Settings.",
-        // image: {
-        //   src: "https://raw.githubusercontent.com/ChihshengJ/hover/v0.11.0/assets/whats-new/0.11.0/liquid-glass.avif",
-        //   width: 1200,
-        //   height: 750,
-        //   alt: "The Liquid Glass controller",
-        // },
+        image: {
+          src: "https://raw.githubusercontent.com/ChihshengJ/hover/v0.11.0/assets/whats-new/0.11.0/liquid-glass.avif",
+          width: 1040,
+          height: 1066,
+          alt: "Dragging the Liquid Glass controller",
+        },
       },
       {
         title: "In case you missed it: Save to Zotero",

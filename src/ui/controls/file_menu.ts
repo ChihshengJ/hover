@@ -204,6 +204,7 @@ export class FileMenu {
         </svg>
         <span>Tutorial</span>
       </button>
+      <div class="file-menu-divider"></div>
       <button class="file-menu-item" data-action="whats-new">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/>
@@ -211,7 +212,6 @@ export class FileMenu {
         </svg>
         <span>What's New</span>
       </button>
-      <div class="file-menu-divider"></div>
       <button class="file-menu-item" data-action="about">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
         </svg>

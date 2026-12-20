@@ -36,3 +36,13 @@ declare module "*.png" {
   const src: string;
   export default src;
 }
+
+// The part of Vite's import.meta.env the source reads (tsconfig's "types" does
+// not pull in vite/client).
+interface ImportMetaEnv {
+  /** True under the dev server, false in every build. */
+  readonly DEV: boolean;
+}
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}

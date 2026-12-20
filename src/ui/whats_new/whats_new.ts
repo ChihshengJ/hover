@@ -14,6 +14,20 @@ import { releasedUpTo, unseenReleases } from "./version_gate.js";
 const SEEN_KEY = "hover_whats_new_seen";
 const VERSION = __APP_VERSION__;
 
+/** The repo path of an image URL from releases.ts, whatever ref it is under. */
+const RAW_IMAGE = /^https:\/\/raw\.githubusercontent\.com\/ChihshengJ\/hover\/[^/]+\/(assets\/whats-new\/.+)$/;
+
+/**
+ * Where to load an image from. The dev server serves the repo root, so there
+ * the local copy is used: it shows before the tag is pushed, and while the
+ * image is still being edited.
+ */
+function imageSrc(src: string): string {
+  if (!import.meta.env.DEV) return src;
+  const local = RAW_IMAGE.exec(src);
+  return local ? `/${local[1]}` : src;
+}
+
 function hasExtensionStorage(): boolean {
   return typeof chrome !== "undefined" && !!chrome.storage?.local;
 }
@@ -126,13 +140,26 @@ function renderRelease(release: WhatsNewRelease, labelled: boolean): HTMLElement
     const article = document.createElement("article");
     article.className = "whats-new-item";
 
+    const title = document.createElement("h4");
+    title.className = "whats-new-title";
+    title.textContent = item.title;
+
+    const body = document.createElement("p");
+    body.className = "whats-new-body";
+    body.textContent = item.body;
+
+    article.append(title, body);
+
     if (item.image) {
       const figure = document.createElement("figure");
       figure.className = "whats-new-figure";
-      figure.style.aspectRatio = `${item.image.width} / ${item.image.height}`;
+      figure.style.setProperty(
+        "--whats-new-ratio",
+        `${item.image.width} / ${item.image.height}`,
+      );
 
       const img = document.createElement("img");
-      img.src = item.image.src;
+      img.src = imageSrc(item.image.src);
       img.alt = item.image.alt;
       img.width = item.image.width;
       img.height = item.image.height;
@@ -144,15 +171,6 @@ function renderRelease(release: WhatsNewRelease, labelled: boolean): HTMLElement
       article.appendChild(figure);
     }
 
-    const title = document.createElement("h4");
-    title.className = "whats-new-title";
-    title.textContent = item.title;
-
-    const body = document.createElement("p");
-    body.className = "whats-new-body";
-    body.textContent = item.body;
-
-    article.append(title, body);
     section.appendChild(article);
   }
 

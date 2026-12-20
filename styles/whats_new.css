@@ -40,9 +40,15 @@
   border-top: 1px solid var(--border-color);
 }
 
-/* The box holds the image's shape while it loads; aspect-ratio is set inline. */
+/* The box holds the image's shape while it loads. --whats-new-ratio is the
+   image's width / height, set inline. The box fills the content width unless
+   that would make it taller than --whats-new-figure-max-h; then it narrows to
+   keep the ratio and is centred. */
 .whats-new-figure {
-  margin: 0 0 12px;
+  --whats-new-figure-max-h: 320px;
+  aspect-ratio: var(--whats-new-ratio);
+  width: min(100%, calc(var(--whats-new-figure-max-h) * (var(--whats-new-ratio))));
+  margin: 12px auto 0;
   overflow: hidden;
   border-radius: var(--radius-lg);
   background: var(--bg-tertiary);

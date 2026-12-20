@@ -1,0 +1,161 @@
+# Plan: Chrome PDF takeover through `mime_types_handler` (spike)
+
+Branch: `cjin/feat/mime-handler-takeover`, from `main` at 1700911. This is a
+spike: the aim is to answer two questions, not to ship. The code may be thrown
+away. The findings are what we keep.
+
+## The two questions
+
+**Q1. Takeover.** Can Chrome's `mime_types_handler` (Chrome 151+) and
+`chrome.mimeHandler` replace the content-script takeover on Chrome?
+
+Today, `content.ts` sees `document.contentType === "application/pdf"` at
+`document_start` and downloads the PDF again with `fetch`. It sends the bytes
+to the background as base64 (`PDF_DATA_READY`), and the background parks them
+and navigates the tab to `chrome-extension://…/index.html?url=…`.
+
+With a handler, Chrome would load `index.html` with the response it already
+received (`getStreamInfo().streamUrl`, fetchable once), and the original URL
+stays in the address bar.
+
+**Q2. Assistants.** Does the tab then have a top-level document at the
+PDF's https URL that hover can write into and that Gemini in Chrome and the
+ChatGPT extension read? If so, a visually hidden semantic copy of the paper
+written there would reach them. Nothing in hover's UI would change.
+
+Out of scope: Firefox and Safari (keep their current takeover), the real
+semantic layer, WebMCP, `contextMenus`, and any visible AI feature.
+
+## What we know (Chrome docs)
+
+- Manifest: `"mime_types_handler": { "application/pdf": { "handler_url": "index.html", "can_embed": false } }`.
+  `application/pdf` is the only type public handlers may claim.
+- `chrome.mimeHandler.getStreamInfo()` returns `{ streamUrl, originalUrl, responseHeaders, tabId, embedded, mimeType }`.
+  It works only from the handler page. `streamUrl` can be fetched once, from
+  the extension origin.
+- `abortAndFallbackToNativeHandler()` hands the document back to Chrome's
+  viewer, from its buffer if the whole response has already arrived.
+- `get/setMimeHandlerOptions("application/pdf", { enabled, canEmbed })` sets
+  the options at runtime (`canEmbed` needs Chrome 157+).
+- Before Chrome 151, the key is ignored and `chrome.mimeHandler` is
+  undefined.
+- When several extensions register as the handler, the one installed most
+  recently wins.
+- The docs say `file://` works without "Allow access to file URLs".
+- Not documented: whether the handler page is a frame inside a wrapper
+  document at the original URL (Q2 depends on this), Content-Disposition
+  attachments, Edge and Brave.
+
+## Steps
+
+### 0. Setup
+- Check that Chrome is version 151 or later.
+- Turn off alphaXiv while testing, since it registers the same handler. Test
+  the conflict separately in step 6.
+- The base `manifest.json` is the Chrome manifest, and `scripts/package.mjs`
+  deep-merges `manifests/firefox.json` and `manifests/safari.json` over it. Add
+  `"mime_types_handler": null` to both overlays so the key stays Chrome-only.
+  Check that the merge drops null keys, as it does for
+  `background.service_worker`.
+
+### 1. Register the handler
+- Add the manifest key with `handler_url: "index.html"` and `can_embed: false`
+  for now.
+
+### 2. Viewer: read the stream
+In `src/platform/ingest.ts`:
+- Add a first source to `resolvePdfSource()`: if `chrome.mimeHandler` exists
+  and `getStreamInfo()` resolves, fetch `streamUrl` once and check for
+  `%PDF-`. Return `{ data, name: nameFromUrl(originalUrl), url: originalUrl }`.
+- If that fails, call `abortAndFallbackToNativeHandler()`.
+
+`getIntendedUrl()` must return `originalUrl` in handler mode. Its callers read
+`?url=` directly today, and need to go through one helper:
+- `src/ui/trail/trail_linker.ts:119`, `:234`
+- `src/ui/controls/file_menu.ts:553`
+- `src/ui/controls/share/share_modal.ts:70`
+
+### 3. Content script: stop the old takeover
+- When the handler is registered, `content.ts` must not also intercept and
+  navigate the tab away. First record what it sees on a handled PDF: whether it
+  runs at all, `document.contentType`, and the DOM. Then gate the takeover on a
+  signal from the background, for example
+  `getMimeHandlerOptions("application/pdf").enabled`.
+
+### 4. Probe the structure (Q2)
+Log from both sides on a handled PDF:
+- In the viewer: `window.top === window`, `location.href`, `document.referrer`.
+- In `content.ts` (top frame): `location.href`, `document.contentType`, the
+  body's child elements (`<embed>`? `<iframe>`?), and whether the hover frame
+  is reachable.
+- In DevTools: the frame tree of the tab.
+
+The outcome decides Q2. If there's no top-level document that hover's content
+script can write into, Q2 fails and we stop there.
+
+### 5. Dummy article (only if step 4 passes)
+- `content.ts` writes a visually hidden `<article>` into the top document,
+  using the usual visually hidden CSS, not `display:none` or `aria-hidden`.
+- The text is invented, with a unique marker phrase, for example a paper on
+  "Lattice Folding in Paper Cranes" by "A. Placeholder" citing "[7] B. Example,
+  2019".
+- The user asks Gemini in Chrome and the ChatGPT extension about the paper
+  and the reference behind [7], and we record whether either quotes the marker.
+- A second variant runs only if the first fails, to tell "can't read the
+  document" from "drops hidden text": the same article shown visibly.
+
+### 6. Takeover checklist (Q1)
+For each case, record its behaviour against main:
+
+| Case | Expectation to check |
+|---|---|
+| Plain https PDF | Opens in hover; the address bar keeps the PDF's URL |
+| PDF that needs a login (cookies) | Opens; no re-fetch |
+| PDF from a POST or a single-use link | Opens (fails or re-downloads on main) |
+| `Content-Disposition: attachment` | Handled, or downloaded? |
+| Local `file://` PDF, file access off | Opens without the permission prompt |
+| PDF in an `<embed>` or `<iframe>` (`can_embed: true` variant) | Taken over? Is it usable at that size? |
+| Reload, back/forward | Comes back in hover; scroll position? |
+| "Use default viewer" | `abortAndFallbackToNativeHandler()` replaces `bypassUrls` |
+| hover switched off in the popup | `setMimeHandlerOptions({ enabled: false })` mirrors `hoverEnabled` |
+| Incognito | Options are per profile |
+| Trails: open a cited paper | `trail_overlay.ts:657` builds an `index.html` URL; does it still work, and in which tab? |
+| Onboarding redirect | `onboarding.ts:793` sets `window.location.href`; inside a handler frame this navigates the frame |
+| Empty state / file menu reset | `window.location.href = window.location.pathname` (`empty_state.ts:54`, `file_menu.ts:463`) |
+| Keyboard shortcuts, focus, fullscreen, drag and drop | Still work if the viewer is a frame? |
+| Chrome before 151 | Falls back to the current takeover |
+| alphaXiv installed after hover, and before | Who wins; hover's behaviour when it loses |
+
+## Who does what
+- I write steps 0–5 and the logging, and check what the code can check (the
+  build output, the merged manifests).
+- The user runs everything in Chrome (steps 4–6). I don't use the browser for
+  this.
+- Results go into the "Findings" section below.
+
+## Decision at the end
+1. Adopt for the takeover, and build the semantic layer on top (Q1 and Q2
+   pass).
+2. Adopt for the takeover only (Q1 passes, Q2 fails).
+3. Drop it, and keep the content-script takeover (Q1 fails).
+
+## Decided
+- If another extension wins the handler, hover stays silent for now
+  (2026-12-20).
+- Reading `streamUrl` only once is enough. Annotations are written only on
+  save, into a fresh copy (`AnnotationStore.writeChanges`). That copy is
+  opened from the file bytes PDFium keeps for the document's whole life
+  (`PdfiumDocument.fileBytes()` / `openCopy()`). Save, Print and the clean
+  copy (`saveWithoutAnnotations`) never fetch the file again.
+- "View original" (`file_menu.ts` `#viewOriginal`) opens the URL with
+  `#hover-bypass` in a new tab. That is a new request, and the handler would
+  take it over again. So in handler mode, the viewer must check `originalUrl`
+  for the marker and call `abortAndFallbackToNativeHandler()`. Add this to
+  the step 6 "Use default viewer" case.
+
+## Open questions
+- If Q2 passes, does Chrome's Gemini prefer its own PDF reading of the
+  response over the page's DOM?
+
+## Findings
+_(to fill in)_

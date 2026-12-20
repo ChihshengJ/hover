@@ -22,6 +22,12 @@
   "background": {
     "service_worker": "background.js"
   },
+  "mime_types_handler": {
+    "application/pdf": {
+      "handler_url": "index.html",
+      "can_embed": false
+    }
+  },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],

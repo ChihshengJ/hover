@@ -801,7 +801,6 @@ export class PageView {
 
     const citation = this.#getCitationFromElement(el);
     if (!citation) return;
-    // console.log(citation);
 
     // Check if a specific target index is specified (per-number overlays)
     const targetIndex =
@@ -821,7 +820,6 @@ export class PageView {
             target.refKey.author,
             target.refKey.year,
           );
-          console.log(matched);
           if (matched?.cachedText) return matched.cachedText;
         }
 

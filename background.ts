@@ -396,6 +396,10 @@ async function handlePdfPageDetected(
     return { action: "none", reason: "bypass" };
   }
 
+  if (await isMimeHandlerActive()) {
+    return { action: "handler" };
+  }
+
   const url = message.url;
 
   // Local files can't be parked from here — fetchPdfBuffer() below would always
@@ -521,11 +525,60 @@ async function handleFetchTabAsPdf(message: { url: string; tabId: number }) {
 }
 
 // ============================================
+// Chrome 151+: PDF handler options
+// ============================================
+// With `mime_types_handler` registered, Chrome opens index.html for PDF
+// responses itself, and the content-script takeover must stand down. Before
+// Chrome 151, and in the Firefox and Safari builds, chrome.mimeHandler is
+// undefined and the takeover runs as before.
+
+const PDF_MIME = "application/pdf";
+
+/**
+ * Whether Chrome will open PDFs in hover's handler page. Says nothing about
+ * whether another extension registered later wins the handler; in that case
+ * hover stays silent (docs/plan_mime_handler.md, "Decided").
+ */
+async function isMimeHandlerActive(): Promise<boolean> {
+  if (typeof chrome.mimeHandler?.getMimeHandlerOptions !== "function") {
+    return false;
+  }
+  try {
+    const { enabled } = await chrome.mimeHandler.getMimeHandlerOptions(PDF_MIME);
+    console.log("[Hover handler] handler options: enabled =", enabled);
+    return enabled;
+  } catch (e) {
+    console.warn("[Hover handler] getMimeHandlerOptions failed:", e);
+    return false;
+  }
+}
+
+/** Mirror the popup's switch into the handler options. */
+async function syncMimeHandler(enabled?: boolean) {
+  if (typeof chrome.mimeHandler?.setMimeHandlerOptions !== "function") {
+    console.log("[Hover handler] chrome.mimeHandler unavailable");
+    return;
+  }
+  if (enabled === undefined) {
+    const { hoverEnabled = true } =
+      await chrome.storage.local.get("hoverEnabled");
+    enabled = Boolean(hoverEnabled);
+  }
+  try {
+    await chrome.mimeHandler.setMimeHandlerOptions(PDF_MIME, { enabled });
+    console.log("[Hover handler] set handler options: enabled =", enabled);
+  } catch (e) {
+    console.warn("[Hover handler] setMimeHandlerOptions failed:", e);
+  }
+}
+
+// ============================================
 // Toggle Handler
 // ============================================
 
 async function handleToggle(enabled: boolean) {
   await chrome.storage.local.set({ hoverEnabled: enabled });
+  await syncMimeHandler(enabled);
 
   const viewerBase = chrome.runtime.getURL("index.html");
   const tabs = await chrome.tabs.query({});
@@ -615,11 +668,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   if (hoverEnabled === undefined) {
     await chrome.storage.local.set({ hoverEnabled: true });
   }
+  await syncMimeHandler();
   await purgeStaleTrailConnections();
   console.log("Hover PDF Viewer installed");
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await syncMimeHandler();
   await purgeStaleTrailConnections();
   console.log("Hover PDF Viewer started");
 });

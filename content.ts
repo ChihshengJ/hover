@@ -272,6 +272,14 @@
         return;
       }
 
+      // Chrome 151+: Chrome opens the viewer for this response itself, so
+      // don't download it again or navigate the tab away.
+      if (detectResponse?.action === "handler") {
+        console.log("[Hover handler] content script stands down");
+        restoreNativeViewer();
+        return;
+      }
+
       if (detectResponse?.action === "done") {
         updateStatus("Opening viewer…", 100);
         return;

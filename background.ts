@@ -540,6 +540,7 @@ const PDF_MIME = "application/pdf";
  * hover stays silent (docs/plan_mime_handler.md, "Decided").
  */
 async function isMimeHandlerActive(): Promise<boolean> {
+  if (__TARGET__ !== "chrome") return false;
   if (typeof chrome.mimeHandler?.getMimeHandlerOptions !== "function") {
     return false;
   }
@@ -555,6 +556,7 @@ async function isMimeHandlerActive(): Promise<boolean> {
 
 /** Mirror the popup's switch into the handler options. */
 async function syncMimeHandler(enabled?: boolean) {
+  if (__TARGET__ !== "chrome") return;
   if (typeof chrome.mimeHandler?.setMimeHandlerOptions !== "function") {
     console.log("[Hover handler] chrome.mimeHandler unavailable");
     return;

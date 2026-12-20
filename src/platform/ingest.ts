@@ -435,8 +435,10 @@ export async function resolvePdfSource({
   onStatus = () => {},
   onProgress,
 }: ResolveHooks = {}): Promise<PendingRecord | null> {
-  const stream = await initHandlerMode();
-  if (stream) return readHandlerStream(stream, onStatus, onProgress);
+  if (__TARGET__ === "chrome") {
+    const stream = await initHandlerMode();
+    if (stream) return readHandlerStream(stream, onStatus, onProgress);
+  }
 
   const intendedUrl = getIntendedUrl();
 

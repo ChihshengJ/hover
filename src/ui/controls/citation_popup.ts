@@ -3,6 +3,7 @@ import { parseFetchedHtml } from "../../platform/parse_html.js";
 import {
   buildScholarQuery,
   joinLineBreakHyphens,
+  pickScholarMatch,
 } from "../../analysis/scholar_query.js";
 
 import type {
@@ -23,6 +24,9 @@ export interface ScholarResult {
 }
 
 let sharedPopup: CitationPopup | null = null;
+
+/** Scholar returned results, but none of them is the referenced paper. */
+const NO_MATCH_ERROR = "Hover failed to find a paper";
 
 /** Hears each reference the popup shows; the agent context keeps the last. */
 type ReferenceShownListener = (
@@ -614,7 +618,7 @@ export class CitationPopup {
         if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
           // Search by the title, not the whole entry: authors and venue
           // crowd it out of the words Scholar reads.
-          const { query } = buildScholarQuery(this.reference);
+          const { query, title } = buildScholarQuery(this.reference);
           // Use requestThrottle to deduplicate and rate-limit requests
           const response = await requestThrottle.fetch(
             `abstract:${query}`,
@@ -628,12 +632,23 @@ export class CitationPopup {
           );
 
           if (response.success && response.data) {
-            const parsed = this.#parseScholarResult(
+            const results = this.#parseScholarResults(
               response.data.html,
               response.data.query,
             );
-            this.scholarData = parsed;
-            this.#renderScholarData(container, parsed);
+            // Scholar's top hit is not necessarily the cited paper, so show
+            // only a result whose title the reference actually contains.
+            const match = pickScholarMatch(results, this.reference, title);
+            if (match) {
+              this.scholarData = match;
+              this.#renderScholarData(container, match);
+            } else {
+              // No results at all is usually Scholar's CAPTCHA page.
+              this.scholarError = results.length
+                ? NO_MATCH_ERROR
+                : "No results found";
+              this.#renderScholarError(container, this.scholarError);
+            }
           } else {
             this.scholarError = response.error || "No results found";
             this.#renderScholarError(container, this.scholarError);
@@ -745,7 +760,9 @@ export class CitationPopup {
     const errorText = document.createElement("div");
     errorText.className = "scholar-error-text";
     errorText.textContent =
-      "Could not fetch abstract, please click the button below to do a reCAPTCHA.";
+      errorMessage === NO_MATCH_ERROR
+        ? "Hover failed to find a paper, please click the button below to search for it."
+        : "Could not fetch abstract, please click the button below to do a reCAPTCHA.";
     errorWrapper.appendChild(errorText);
 
     // Search on Google Scholar button
@@ -819,30 +836,40 @@ export class CitationPopup {
     });
   }
 
-  #parseScholarResult(html: string, query: string): ScholarResult | null {
+  /** Every result on a Scholar search page, in Scholar's order. */
+  #parseScholarResults(html: string, query: string): ScholarResult[] {
     const doc = parseFetchedHtml(html);
+    return [...doc.querySelectorAll(".gs_ri")].map((result) =>
+      this.#parseScholarResult(result, query),
+    );
+  }
 
-    // Find first result
-    const firstResult = doc.querySelector(".gs_ri");
-    if (!firstResult) {
-      return null;
+  #parseScholarResult(result: Element, query: string): ScholarResult {
+    // Extract title and link from gs_rt. A citation-only entry has no link,
+    // and its title follows a [CITATION] tag that isn't part of it.
+    const titleEl = result.querySelector(".gs_rt a") as HTMLAnchorElement;
+    let title = titleEl?.textContent?.trim() || null;
+    if (!title) {
+      const heading = result.querySelector(".gs_rt")?.cloneNode(true) as
+        | Element
+        | undefined;
+      heading
+        ?.querySelectorAll("[class^='gs_ct']")
+        .forEach((tag) => tag.remove());
+      title =
+        heading?.textContent?.replace(/^(?:\s*\[[A-Z]+\])+/, "").trim() || null;
     }
-
-    // Extract title and link from gs_rt
-    const titleEl = firstResult.querySelector(".gs_rt a") as HTMLAnchorElement;
-    const title = titleEl?.textContent?.trim() || null;
     const link = titleEl?.href || null;
 
     // Extract authors from gs_a (contains authors, journal, year)
-    const authorsText = [...firstResult.querySelectorAll(".gs_fmaa a")]
+    const authorsText = [...result.querySelectorAll(".gs_fmaa a")]
       .map((a) => a.textContent?.trim())
       .filter(Boolean)
       .join(", ");
 
     // Extract abstract/snippet
-    const abstract1 = firstResult.querySelector(".gsh_csp")?.textContent || "";
-    const abstract2 =
-      firstResult.querySelector(".gs_fma_snp")?.textContent || "";
+    const abstract1 = result.querySelector(".gsh_csp")?.textContent || "";
+    const abstract2 = result.querySelector(".gs_fma_snp")?.textContent || "";
     const abstract =
       abstract1.length >= abstract2.length ? abstract1 : abstract2;
 

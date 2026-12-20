@@ -5,8 +5,10 @@
  *
  * The mirror takes no part in selecting: its spans get no pointer events,
  * and `TextSelectionManager` writes the native selection onto them after
- * each gesture. Its geometry only needs to be close, since nothing hit-tests
- * against it.
+ * each gesture. The one exception is a right-click, which turns the spans'
+ * pointer events on so that the browser finds the selection under the
+ * pointer and offers its selection menu. Its geometry only needs to be
+ * close: nothing else hit-tests against it.
  *
  * Positions are percentages of the page and font sizes scale with the
  * layer's `--text-scale`, so a zoom changes one property, not every span.
@@ -26,15 +28,21 @@ interface MirrorLine {
 
 export class TextMirror {
   readonly geometry: PageGeometry;
+  #layer: HTMLElement;
   /** By line index; null for a line with no span. */
   #lines: Array<MirrorLine | null>;
+  #lineByNode: Map<Node, MirrorLine>;
 
   private constructor(
     geometry: PageGeometry,
+    layer: HTMLElement,
     lines: Array<MirrorLine | null>,
   ) {
     this.geometry = geometry;
+    this.#layer = layer;
     this.#lines = lines;
+    this.#lineByNode = new Map();
+    for (const line of lines) if (line) this.#lineByNode.set(line.node, line);
   }
 
   /**
@@ -89,7 +97,7 @@ export class TextMirror {
       }
     });
 
-    return new TextMirror(geometry, lines);
+    return new TextMirror(geometry, layer, lines);
   }
 
   /**
@@ -112,6 +120,29 @@ export class TextMirror {
       if (next) return { node: next.node, offset: 0 };
     }
     return this.bounds()?.last ?? null;
+  }
+
+  /**
+   * The caret at a DOM point, or null when the point is not in this mirror.
+   * The inverse of `point`: an offset inside a char (between the halves of a
+   * surrogate pair) rounds up to the boundary after it. A point between spans
+   * goes to the start of the next span, or the end of the last.
+   */
+  caretOf(node: Node, offset: number): number | null {
+    const line = this.#lineByNode.get(node);
+    if (line) {
+      const i = line.offsets.findIndex((o) => o >= offset);
+      return line.start + (i === -1 ? line.offsets.length - 1 : i);
+    }
+    if (!this.#layer.contains(node)) return null;
+    const at = document.createRange();
+    at.setStart(node, offset);
+    const present = this.#lines.filter((l): l is MirrorLine => !!l);
+    for (const next of present) {
+      if (at.comparePoint(next.node, 0) >= 0) return next.start;
+    }
+    const last = present[present.length - 1];
+    return last ? last.start + last.offsets.length - 1 : null;
   }
 
   /** The first and last DOM points the mirror holds, or null for no text. */

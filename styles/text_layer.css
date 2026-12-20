@@ -4,8 +4,9 @@
    One transparent span per line (src/viewer/selection/text_mirror.ts), for
    screen readers and for the native selection the selection manager writes
    after each gesture. It takes no pointer events: selection hit-tests
-   against PDFium's char boxes, not against these spans. See
-   docs/text_selection.md. */
+   against PDFium's char boxes, not against these spans. The exception is a
+   right-click (.context-hit), so the browser's context menu finds the
+   selected text under the pointer. See docs/text_selection.md. */
 
 .textLayer {
   position: absolute;
@@ -28,6 +29,11 @@
   line-height: 1;
   transform-origin: 0 0;
   pointer-events: none;
+}
+
+/* From a right-click until its context menu has been built. */
+.pane-scroll-area.context-hit .textLayer span {
+  pointer-events: auto;
 }
 
 /* The native selection is written here for the browser to read, not to be

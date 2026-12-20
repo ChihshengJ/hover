@@ -7,7 +7,9 @@
  * boxes (char_geometry.ts), the highlight is painted into each page's
  * selection layer, and after each gesture the selection is written onto the
  * text-layer mirror (text_mirror.ts) as a native selection, for the browser
- * and the OS to read. The browser never decides what is selected.
+ * and the OS to read. The browser never decides where a drag lands; a native
+ * selection it makes inside the mirror (the word under a right-click on
+ * macOS, find-in-page) is taken over as the manager's own.
  *
  * See docs/text_selection.md.
  */
@@ -88,6 +90,11 @@ const MARGIN_TOP = 0.07;
 const MARGIN_BOTTOM = 0.92;
 const MARGIN_LEFT = 0.06;
 
+/** On macOS, Ctrl+click opens the context menu, as a right-click does. */
+const MAC_CONTEXT_CLICK = /mac/i.test(
+  navigator.userAgentData?.platform ?? navigator.platform,
+);
+
 const compare = (a: Position, b: Position) => a.page - b.page || a.caret - b.caret;
 
 function isEditable(el: Element | null): boolean {
@@ -162,11 +169,15 @@ export class TextSelectionManager {
   #cursorPage: PageView | null = null;
 
   /**
-   * The native selection this manager last wrote, or null when it does not
-   * own the native selection. A selectionchange that leaves it different
-   * came from someone else, and drops ours.
+   * The native selection this manager last wrote or took over, or null when
+   * it does not own the native selection. A selectionchange that leaves it
+   * different came from someone else: taken over if it lies in a mirror,
+   * else it drops ours.
    */
   #mirrored: NativeState | null = null;
+
+  /** Clears `.context-hit` once the context menu has read the selection. */
+  #contextHitTimer = 0;
 
   constructor(host: TextSelectionHost) {
     this.#host = host;
@@ -185,6 +196,7 @@ export class TextSelectionManager {
     });
     document.addEventListener("keydown", this.#onKeyDown, { signal });
     document.addEventListener("copy", this.#onCopy, { signal });
+    document.addEventListener("contextmenu", this.#onContextMenu, { signal });
     document.addEventListener("selectionchange", this.#onSelectionChange, {
       signal,
     });
@@ -194,6 +206,7 @@ export class TextSelectionManager {
 
   destroy() {
     this.#endDrag();
+    this.#endContextHit();
     this.#abort?.abort();
     this.#abort = null;
     managers.delete(this);
@@ -448,13 +461,45 @@ export class TextSelectionManager {
   }
 
   #onSelectionChange = () => {
-    if (this.#drag || !this.#mirrored) return;
-    if (sameState(nativeState(), this.#mirrored)) return;
+    if (this.#drag) return;
+    const state = nativeState();
+    if (this.#mirrored && sameState(state, this.#mirrored)) return;
+    // The browser selected text in a mirror: the word under a right-click
+    // on macOS, a find-in-page match, Shift+arrows. Take it as ours, so it
+    // is painted (the native one is transparent) and copies as ours does.
+    const adopted = this.#fromNative();
+    if (adopted) {
+      activeManager = this;
+      this.#mirrored = state;
+      this.#set(adopted[0], adopted[1]);
+      return;
+    }
+    if (!this.#mirrored) return;
     // Someone else moved the native selection: a tool collapsing it, a
-    // selection in an input, the keyboard. Ours no longer stands.
+    // selection in an input. Ours no longer stands.
     this.#mirrored = null;
     this.#set(null, null);
   };
+
+  /** The native selection as an anchor and focus, if both ends are in mirrors. */
+  #fromNative(): [Position, Position] | null {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed) return null;
+    const { anchorNode, focusNode } = selection;
+    if (!anchorNode || !focusNode) return null;
+    const anchor = this.#positionOf(anchorNode, selection.anchorOffset);
+    const focus = this.#positionOf(focusNode, selection.focusOffset);
+    if (!anchor || !focus || compare(anchor, focus) === 0) return null;
+    return [anchor, focus];
+  }
+
+  #positionOf(node: Node, offset: number): Position | null {
+    for (const page of this.#host.getPages()) {
+      const caret = page.mirror?.caretOf(node, offset);
+      if (caret != null) return { page: page.pageNumber - 1, caret };
+    }
+    return null;
+  }
 
   // ==========================================================================
   // Pointer
@@ -536,7 +581,10 @@ export class TextSelectionManager {
   }
 
   #onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !e.isPrimary) return;
+    this.#endContextHit();
+    if (!e.isPrimary) return;
+    const contextClick = e.button === 2 || (e.button === 0 && e.ctrlKey && MAC_CONTEXT_CLICK);
+    if (e.button !== 0 && !contextClick) return;
     // Lowest of the gestures on a page: a drag tool owns the pointer
     // outright, and in hand mode the pan does. See pointer_gesture.ts.
     if (isPointerToolActive() || !this.#host.canSelect()) return;
@@ -544,6 +592,15 @@ export class TextSelectionManager {
     if (target.closest(EXCLUDED_TARGETS)) return;
     const page = this.#pageOf(target);
     if (!page) return;
+
+    if (contextClick) {
+      // The browser builds its context menu from what it hit-tests under
+      // the pointer: only text inside the native selection gets Copy,
+      // Search and Look Up. Let the mirror spans be hit until the menu has
+      // been read. The selection itself stays as it is.
+      this.#host.getScroller().classList.add("context-hit");
+      return;
+    }
 
     activeManager = this;
     for (const other of managers) {
@@ -699,6 +756,23 @@ export class TextSelectionManager {
       this.clearSelection();
     }
   };
+
+  /**
+   * The menu reads the selection while `contextmenu` is dispatched (after
+   * the press on macOS, after the release elsewhere): spans go back to
+   * taking no pointer events once it has.
+   */
+  #onContextMenu = () => {
+    if (!this.#host.getScroller().classList.contains("context-hit")) return;
+    clearTimeout(this.#contextHitTimer);
+    this.#contextHitTimer = window.setTimeout(() => this.#endContextHit(), 0);
+  };
+
+  #endContextHit() {
+    clearTimeout(this.#contextHitTimer);
+    this.#contextHitTimer = 0;
+    this.#host.getScroller()?.classList.remove("context-hit");
+  }
 
   #onCopy = (e: ClipboardEvent) => {
     if (!this.hasSelection() || !this.#mirrored) return;

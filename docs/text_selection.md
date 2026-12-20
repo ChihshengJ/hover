@@ -165,6 +165,8 @@ then caret, and the selection is empty when they are equal.
   I-beam and holds citation popups back.
 - Between drags, a hover over text puts `.over-text` on the page's
   `.page-rotate-inner`, which shows the I-beam only over text.
+- A right-click (or Ctrl+click on macOS) on a page starts no gesture. It
+  puts `.context-hit` on the scroller instead; see §2.5 for why.
 
 **Keyboard and clipboard.** These go to the pane that took the last
 pointerdown.
@@ -193,14 +195,15 @@ annotation.
 
 The `.textLayer` is now a mirror of the same chars:
 
-- One transparent span per line, with no pointer events. Nothing hit-tests
-  against it, so its geometry only needs to be close.
+- One transparent span per line, with no pointer events outside a
+  right-click. Nothing else hit-tests against it, so its geometry only needs
+  to be close.
   - Each span is positioned in page percentages.
   - Its font size is the band height × `--text-scale`.
   - It gets a `scaleX` measured once, when the mirror is built.
 - `TextMirror.point(caret)` maps a caret to a text node and offset. A span's
   text is the chars of its line, so the mapping is just an offset into the
-  span's text.
+  span's text. `caretOf(node, offset)` maps back.
 
 After each gesture (and after select-all or a clear), the manager writes the
 selection onto the mirror as one native `Range`. This is what screen readers,
@@ -208,16 +211,30 @@ the context menu's Copy, Look Up and browser translation read.
 `.textLayer ::selection` is transparent, because the selection layer already
 shows what is selected.
 
-The native selection only ever follows the manager's state; the browser never
-changes the manager's state.
+**Context menu.** The browser only offers its selection items (Copy, Search
+for "…", Look Up, Translate) when its own hit-test under the pointer lands on
+text inside the native selection. The spans take no pointer events, so it
+would always land on the canvas and show the page menu. So a right-click puts
+`.context-hit` on the scroller, which turns the spans' pointer events on, and
+a task after `contextmenu` takes it off again. The menu's Copy fires `copy`
+and gets the manager's clipboard text. Search, Look Up and Translate read the
+spans' text as it is, so a word hyphenated across lines keeps its hyphen
+there.
 
-- The manager remembers the boundary points it last wrote.
-- A `selectionchange` that leaves the native selection somewhere else means
-  someone else took it, and the manager drops its own selection. That someone
-  could be:
+**Who owns the native selection.**
+
+- The manager remembers the boundary points it last wrote or took over.
+- A `selectionchange` that leaves both ends of the native selection in a
+  mirror is **taken over**: mapped back through `caretOf`, it becomes the
+  manager's anchor and focus and is painted. That covers:
+  - the word Chrome selects under a right-click on macOS;
+  - a find-in-page match, which Chrome selects when its bar closes;
+  - Shift+arrows from a mirrored selection, which move the native selection
+    through the spans.
+- A `selectionchange` that leaves it anywhere else means someone else took
+  it, and the manager drops its own selection. That someone could be:
   - a tool calling `removeAllRanges()`;
-  - a selection in an input;
-  - the keyboard (Shift+arrows).
+  - a selection in an input.
 - When a page builds or drops its text layer (render, release), the page
   calls `onTextLayerChanged`. The manager rewrites the native selection
   before the browser's `selectionchange` can arrive, so scrolling never drops
@@ -243,8 +260,10 @@ changes the manager's state.
 
 - **No auto-scroll** while a drag reaches the pane's edge. Chrome's PDF
   viewer and EmbedPDF don't have it either.
-- **No keyboard selection** (Shift+arrows). The native selection would move
-  without the manager, so the manager drops its selection instead.
+- **No keyboard selection of its own** (Shift+arrows). From a mirrored
+  selection, the browser moves the native selection through the spans and
+  the manager follows it, but by DOM order and span layout, not char
+  geometry. Starting one needs a selection first, as there's no caret.
 - **Rotated text** (vertical axis labels, the arXiv side banner) becomes one
   line per char. It selects and highlights char by char, and double-click
   picks a single char.
@@ -253,9 +272,9 @@ changes the manager's state.
 - **Touch** has no selection handles. A touch drag scrolls and cancels the
   gesture.
 - **Selection is off while the pane is rotated**, as before.
-- **Context-menu word selection.** macOS selects the word under a right-click
-  on text. The mirror spans take no pointer events, so this never happens and
-  the selection stays as it is.
+- **Context-menu text** for Search, Look Up and Translate comes from the
+  spans, so it keeps line-break hyphens and covers only pages with a built
+  mirror. Copy is unaffected.
 
 ---
 

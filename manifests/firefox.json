@@ -22,5 +22,6 @@
         "required": ["none"]
       }
     }
-  }
+  },
+  "mime_types_handler": null
 }

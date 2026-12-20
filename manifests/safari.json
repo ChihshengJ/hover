@@ -1,3 +1,4 @@
 {
-  "optional_host_permissions": ["http://127.0.0.1/*"]
+  "optional_host_permissions": ["http://127.0.0.1/*"],
+  "mime_types_handler": null
 }

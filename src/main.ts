@@ -15,6 +15,9 @@ import {
   resolvePdfSource,
 } from "./platform/ingest.js";
 
+import { initHandlerMode, setTabTitle } from "./platform/pdf_handler.js";
+import { AgentContext } from "./ui/agent_context.js";
+
 import type { LoadProgress } from "./platform/ingest.js";
 
 import "../styles/index.css";
@@ -98,7 +101,7 @@ async function constructViewer(
   const wm = new SplitWindowManager(el.wd, pdfmodel);
   await wm.initialize();
   const fileMenu = new FileMenu(wm);
-  document.title = pdfName.replace(/\.pdf$/i, "");
+  setTabTitle(pdfName.replace(/\.pdf$/i, ""));
   return { wm, fileMenu };
 }
 
@@ -110,6 +113,7 @@ async function initializeTrail(
   pdfmodel: PDFDocumentModel,
   detectedTitle: string | null,
   originalUrl: string | null,
+  agentContext: AgentContext,
 ) {
   try {
     const trailStore = new TrailStore();
@@ -118,6 +122,7 @@ async function initializeTrail(
     trailLinker.initialize();
     await trailLinker.matchOnOpen(detectedTitle);
     new TrailOverlay(trailStore, detectedTitle, originalUrl).initialize();
+    agentContext.watchTrails(trailStore, detectedTitle);
   } catch (err) {
     console.warn("[Trail] Failed to initialize:", err);
   }
@@ -152,7 +157,7 @@ async function runOnboarding(
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
     const { wm, fileMenu } = await constructViewer(pdfmodel, "Tutorial");
-    document.title = "Welcome to Hover - Tutorial";
+    setTabTitle("Welcome to Hover - Tutorial");
     await loadingOverlay.hide();
 
     await pdfmodel.buildIndex();
@@ -193,6 +198,9 @@ async function loadPdf(isFirstLaunch = false) {
   let pdfmodel: PDFDocumentModel | null = null;
 
   try {
+    // getIntendedUrl() only knows the original URL in handler mode once this
+    // has resolved.
+    await initHandlerMode();
     const intendedUrl = getIntendedUrl();
 
     if (isFirstLaunch && intendedUrl) {
@@ -230,6 +238,7 @@ async function loadPdf(isFirstLaunch = false) {
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
     await constructViewer(pdfmodel, source.name);
+    const agentContext = new AgentContext(pdfmodel);
 
     await loadingOverlay.hide();
     await new Promise((resolve) =>
@@ -242,10 +251,10 @@ async function loadPdf(isFirstLaunch = false) {
 
     const detectedTitle = await pdfmodel.getDocumentTitle();
     if (detectedTitle) {
-      document.title = detectedTitle;
+      setTabTitle(detectedTitle);
     }
 
-    await initializeTrail(pdfmodel, detectedTitle, source.url);
+    await initializeTrail(pdfmodel, detectedTitle, source.url, agentContext);
   } catch (error) {
     console.error("[Main] Error loading PDF:", error);
     // The error screen below leaves the tab open, so nothing will reclaim the

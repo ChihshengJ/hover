@@ -20,6 +20,18 @@ export interface ScholarResult {
 
 let sharedPopup: CitationPopup | null = null;
 
+/** Hears each reference the popup shows; the agent context keeps the last. */
+type ReferenceShownListener = (
+  citation: Citation | null,
+  reference: string,
+) => void;
+const referenceShownListeners = new Set<ReferenceShownListener>();
+
+export function onReferenceShown(listener: ReferenceShownListener): () => void {
+  referenceShownListeners.add(listener);
+  return () => referenceShownListeners.delete(listener);
+}
+
 /** The one popup every page shares, created on first use. */
 export function getSharedCitationPopup(): CitationPopup {
   if (!sharedPopup) {
@@ -362,6 +374,9 @@ export class CitationPopup {
     this.popup.className = "citation-popup";
     this.reference = text;
     this.popup.dataset.reference = text;
+    for (const listener of referenceShownListeners) {
+      listener(this.citation, text);
+    }
 
     this.popup.innerHTML = "";
 

@@ -121,6 +121,21 @@ async function fetchPdfBuffer(
   return combined.buffer;
 }
 
+/**
+ * Take a URL out of `bypassUrls`, matching it with or without the
+ * `#hover-bypass` marker the File menu adds for "View original".
+ */
+function consumeBypass(url: string): boolean {
+  const bare = url.replace(/[#&]hover-bypass$/, "");
+  for (const candidate of [url, bare]) {
+    if (bypassUrls.has(candidate)) {
+      bypassUrls.delete(candidate);
+      return true;
+    }
+  }
+  return false;
+}
+
 // ============================================
 // Message Handlers
 // ============================================
@@ -130,6 +145,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     bypassUrls.add(message.url);
     setTimeout(() => bypassUrls.delete(message.url), 5000);
     sendResponse({ success: true });
+    return true;
+  }
+
+  if (message.type === "CONSUME_BYPASS") {
+    // Handler mode (Chrome 151+): the viewer asks whether this load is "View
+    // original", since the handler takes the new request over again.
+    sendResponse({ bypass: consumeBypass(message.url) });
     return true;
   }
 
@@ -374,6 +396,10 @@ async function handlePdfPageDetected(
     return { action: "none", reason: "bypass" };
   }
 
+  if (await isMimeHandlerActive()) {
+    return { action: "handler" };
+  }
+
   const url = message.url;
 
   // Local files can't be parked from here — fetchPdfBuffer() below would always
@@ -499,11 +525,59 @@ async function handleFetchTabAsPdf(message: { url: string; tabId: number }) {
 }
 
 // ============================================
+// Chrome 151+: PDF handler options
+// ============================================
+// With `mime_types_handler` registered, Chrome opens index.html for PDF
+// responses itself, and the content-script takeover must stand down. Before
+// Chrome 151, and in the Firefox and Safari builds, chrome.mimeHandler is
+// undefined and the takeover runs as before.
+
+const PDF_MIME = "application/pdf";
+
+/**
+ * Whether Chrome will open PDFs in hover's handler page. Says nothing about
+ * whether another extension registered later wins the handler; hover then
+ * leaves the PDF to it.
+ */
+async function isMimeHandlerActive(): Promise<boolean> {
+  if (__TARGET__ !== "chrome") return false;
+  if (typeof chrome.mimeHandler?.getMimeHandlerOptions !== "function") {
+    return false;
+  }
+  try {
+    const { enabled } = await chrome.mimeHandler.getMimeHandlerOptions(PDF_MIME);
+    return enabled;
+  } catch (e) {
+    console.warn("[Hover] getMimeHandlerOptions failed:", e);
+    return false;
+  }
+}
+
+/** Mirror the popup's switch into the handler options. */
+async function syncMimeHandler(enabled?: boolean) {
+  if (__TARGET__ !== "chrome") return;
+  if (typeof chrome.mimeHandler?.setMimeHandlerOptions !== "function") {
+    return;
+  }
+  if (enabled === undefined) {
+    const { hoverEnabled = true } =
+      await chrome.storage.local.get("hoverEnabled");
+    enabled = Boolean(hoverEnabled);
+  }
+  try {
+    await chrome.mimeHandler.setMimeHandlerOptions(PDF_MIME, { enabled });
+  } catch (e) {
+    console.warn("[Hover] setMimeHandlerOptions failed:", e);
+  }
+}
+
+// ============================================
 // Toggle Handler
 // ============================================
 
 async function handleToggle(enabled: boolean) {
   await chrome.storage.local.set({ hoverEnabled: enabled });
+  await syncMimeHandler(enabled);
 
   const viewerBase = chrome.runtime.getURL("index.html");
   const tabs = await chrome.tabs.query({});
@@ -593,11 +667,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   if (hoverEnabled === undefined) {
     await chrome.storage.local.set({ hoverEnabled: true });
   }
+  await syncMimeHandler();
   await purgeStaleTrailConnections();
   console.log("Hover PDF Viewer installed");
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await syncMimeHandler();
   await purgeStaleTrailConnections();
   console.log("Hover PDF Viewer started");
 });

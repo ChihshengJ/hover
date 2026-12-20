@@ -86,6 +86,12 @@
       findAndFetchPdf(window.location.href).then(sendResponse);
       return true;
     }
+
+    // Chrome's PDF handler: the viewer is a frame inside this document, and
+    // only this document's title reaches the tab.
+    if (msg.type === "SET_TAB_TITLE" && window === window.top) {
+      document.title = msg.title;
+    }
   });
 
   // ============================================
@@ -268,6 +274,13 @@
       });
 
       if (detectResponse?.action === "none") {
+        restoreNativeViewer();
+        return;
+      }
+
+      // Chrome 151+: Chrome opens the viewer for this response itself, so
+      // don't download it again or navigate the tab away.
+      if (detectResponse?.action === "handler") {
         restoreNativeViewer();
         return;
       }

@@ -657,10 +657,13 @@ export class TrailOverlay {
         const viewerBase = chrome.runtime.getURL("index.html");
         const tabs = await chrome.tabs.query({});
         for (const tab of tabs) {
-          if (!tab.url || !tab.url.startsWith(viewerBase)) continue;
+          if (!tab.url) continue;
           try {
-            const parsed = new URL(tab.url);
-            const tabPaperUrl = parsed.searchParams.get("url");
+            // A viewer tab has the paper in `?url=`; with Chrome's PDF
+            // handler, the tab is at the paper's own URL.
+            const tabPaperUrl = tab.url.startsWith(viewerBase)
+              ? new URL(tab.url).searchParams.get("url")
+              : tab.url;
             if (tabPaperUrl && tabPaperUrl === node.url) {
               await chrome.tabs.update(tab.id, { active: true });
               if (tab.windowId) {

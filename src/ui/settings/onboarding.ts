@@ -1,4 +1,5 @@
 import { getSharedCitationPopup } from "../controls/citation_popup.js";
+import { navigateTab } from "../../platform/pdf_handler.js";
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
 import type { FileMenu } from "../controls/file_menu.js";
 import type { FloatingToolbar } from "../controls/floating_toolbar/index.js";
@@ -788,9 +789,9 @@ export class OnboardingWalkthrough {
       // in the extension), leaving it on the empty "open local PDF" page.
       if (window.location.protocol.endsWith("-extension:")) {
         // In extension context, navigate to the original PDF URL.
-        // The extension's interception will kick in and reload the viewer
-        // with the correct PDF data.
-        window.location.href = intendedUrl;
+        // The extension's interception (or Chrome's PDF handler) will kick
+        // in and reload the viewer with the correct PDF data.
+        navigateTab(intendedUrl);
       } else {
         // Dev mode â€" use the ?file= parameter
         window.location.href =

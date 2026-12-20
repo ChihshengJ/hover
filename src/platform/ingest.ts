@@ -13,6 +13,13 @@
  * answer involves this store.
  */
 
+import {
+  fallBackToNativeViewer,
+  getHandlerStream,
+  initHandlerMode,
+  isBypassed,
+} from "./pdf_handler.js";
+
 /** The hand-off record: bytes, a display name, and where they came from. */
 export interface PendingRecord {
   data: ArrayBuffer;
@@ -240,10 +247,63 @@ export function getDevUrl(): string | null {
   return urlParams.get("file") || urlParams.get("url");
 }
 
-/** The `?url=` the extension viewer was opened with, if any. */
+/**
+ * The URL of the document this viewer was opened for: the original URL when
+ * Chrome loaded the viewer as the PDF handler, else the `?url=` the extension
+ * viewer was opened with, if any. Handler mode is known only once
+ * `initHandlerMode()` has resolved; `loadPdf()` awaits it before anything
+ * reads this.
+ */
 export function getIntendedUrl(): string | null {
+  const stream = getHandlerStream();
+  if (stream) return stream.originalUrl;
   if (!isExtensionContext()) return getDevUrl();
   return new URLSearchParams(window.location.search).get("url");
+}
+
+/**
+ * Read the document Chrome handed us as the PDF handler. The stream can be
+ * fetched only once, so this is the only read: the bytes then live in PDFium
+ * for the document's life. Anything that goes wrong hands the document back
+ * to Chrome rather than showing an error.
+ */
+async function readHandlerStream(
+  stream: chrome.mimeHandler.StreamInfo,
+  onStatus: (message: string, fraction?: number) => void,
+  onProgress?: (p: LoadProgress) => void,
+): Promise<PendingRecord> {
+  const { streamUrl, originalUrl } = stream;
+
+  if (await isBypassed(originalUrl)) {
+    return fallBackToNativeViewer("View original");
+  }
+
+  // Switching hover off disables the handler; this covers a tab that was
+  // already loading when that happened.
+  const { hoverEnabled = true } =
+    await chrome.storage.local.get("hoverEnabled");
+  if (!hoverEnabled) {
+    return fallBackToNativeViewer("hover is switched off");
+  }
+
+  let data: ArrayBuffer;
+  try {
+    onStatus("Reading document...");
+    data = await fetchPdfFromUrl(streamUrl, onProgress);
+  } catch (e) {
+    return fallBackToNativeViewer(`reading the stream failed: ${e}`);
+  }
+
+  if (!hasPdfMagic(data)) {
+    return fallBackToNativeViewer("the response is not a PDF");
+  }
+
+  return { data, name: nameFromUrl(originalUrl), url: originalUrl };
+}
+
+function hasPdfMagic(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 5) return false;
+  return String.fromCharCode(...new Uint8Array(buffer, 0, 5)) === "%PDF-";
 }
 
 /** Derive a display name from a URL, ignoring any query string. */
@@ -255,8 +315,10 @@ function nameFromUrl(url: string): string {
  * Answer the viewer's one question: what document am I opening, and where did
  * it come from?
  *
- * Four sources, in the order they are tried:
+ * Five sources, in the order they are tried:
  *
+ *   0. Chrome 151+: the response Chrome handed this page as the PDF handler
+ *      (`readHandlerStream`). Nothing is parked or fetched again.
  *   1. The pending store — Chrome/Safari park bytes there from the content
  *      script before the viewer tab even exists.
  *   2. The background, asked to fetch `?url=` into the pending store. Firefox
@@ -276,6 +338,13 @@ export async function resolvePdfSource({
   onStatus = () => {},
   onProgress,
 }: ResolveHooks = {}): Promise<PendingRecord | null> {
+  // The target check lets the Firefox and Safari builds drop the handler
+  // code, which uses an API they don't have.
+  if (__TARGET__ === "chrome") {
+    const stream = await initHandlerMode();
+    if (stream) return readHandlerStream(stream, onStatus, onProgress);
+  }
+
   const intendedUrl = getIntendedUrl();
 
   if (isExtensionContext()) {

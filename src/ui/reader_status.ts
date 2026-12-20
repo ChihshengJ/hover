@@ -99,7 +99,9 @@ export async function startReaderStatus(
     lastCitation = {
       marker: clean(citation?.text ?? "") || "(a reference)",
       page: citation?.pageNumber ?? null,
-      reference: truncate(clean(reference), MAX_REFERENCE_CHARS),
+      // Author lists come first and can run long; the title and venue are
+      // at the end, so keep the end.
+      reference: truncateStart(clean(reference), MAX_REFERENCE_CHARS),
     };
     update();
   });
@@ -269,4 +271,9 @@ function clean(text: string): string {
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Like `truncate`, but drops the start and keeps the last `max` characters. */
+function truncateStart(text: string, max: number): string {
+  return text.length > max ? `…${text.slice(text.length - (max - 1))}` : text;
 }

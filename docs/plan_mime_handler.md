@@ -158,4 +158,37 @@ For each case, record its behaviour against main:
   response over the page's DOM?
 
 ## Findings
-_(to fill in)_
+
+### Step 4: structure (Chrome 159, macOS, 2026-12-20)
+Plain https PDF, `https://arxiv.org/pdf/2612.22117`:
+- The address bar keeps the PDF's URL.
+- The tab's top document is at the PDF's URL, and hover's content script
+  runs in it. Its `contentType` is `text/html`, not `application/pdf`, and
+  its body is empty (`<body style="height:100%;width:100%;overflow:hidden;
+  margin:0;padding:0;">`, with a comment about an optional background
+  colour). There is no `<embed>`, `<iframe>` or `<object>`, and
+  `window.frames` is empty.
+- The DevTools frame tree still shows
+  `chrome-extension://…/index.html` as a child of the top frame. So Chrome
+  attaches the handler as a frame that the top document's DOM doesn't
+  contain, as it does for its own PDF viewer. The content script can't reach
+  it through the DOM.
+- Since `contentType` is `text/html`, the old takeover never starts on a
+  handled PDF. Step 3's gate is not what stops it.
+- Q2: there is a top-level document at the https URL that the content script
+  can write into. Whether assistants read it is step 5.
+
+### Step 5: assistants, first try (not a valid test)
+The first build only wrote the article from the content script's
+`application/pdf` branch, which never runs here (above), so the article was
+never written. What the assistants said is still worth recording:
+- Gemini in Chrome read the page but said it could only see the first two
+  pages of the paper. hover renders text layers only for pages near the
+  viewport, so Gemini may be reading hover's own frame. Or it may be reading
+  the PDF itself.
+- The ChatGPT extension saw the tab and its URL, but "the browser returned no
+  readable PDF content".
+
+The article now comes from the viewer, which sends it to the top frame by
+`chrome.tabs.sendMessage(tabId, …, { frameId: 0 })`, or writes it into its
+own frame (`probeArticle: "viewer-hidden"`).

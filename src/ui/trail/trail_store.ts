@@ -186,6 +186,7 @@ export class TrailStore {
   titleIndex: Map<any, any>;
   channel: BroadcastChannel;
   onSync: (() => void) | null;
+  #syncListeners = new Set<() => void>();
 
   constructor() {
     this.db = null;
@@ -210,6 +211,15 @@ export class TrailStore {
     this.#rebuildTitleIndex();
   }
 
+  /**
+   * Hear about trail changes made in other tabs, alongside `onSync`.
+   * Returns a function that stops listening.
+   */
+  addSyncListener(listener: () => void): () => void {
+    this.#syncListeners.add(listener);
+    return () => this.#syncListeners.delete(listener);
+  }
+
   /** Notify other tabs that trails changed. */
   #broadcast() {
     this.channel.postMessage("changed");
@@ -220,6 +230,7 @@ export class TrailStore {
     try {
       await this.initialize();
       if (this.onSync) this.onSync();
+      for (const listener of this.#syncListeners) listener();
     } catch (err) {
       console.warn("[Trail] Sync failed:", err);
     }

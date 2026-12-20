@@ -16,6 +16,7 @@ import {
 } from "./platform/ingest.js";
 
 import { initHandlerMode, setTabTitle } from "./platform/pdf_handler.js";
+import { AgentContext } from "./ui/agent_context.js";
 
 import type { LoadProgress } from "./platform/ingest.js";
 
@@ -112,6 +113,7 @@ async function initializeTrail(
   pdfmodel: PDFDocumentModel,
   detectedTitle: string | null,
   originalUrl: string | null,
+  agentContext: AgentContext,
 ) {
   try {
     const trailStore = new TrailStore();
@@ -120,6 +122,7 @@ async function initializeTrail(
     trailLinker.initialize();
     await trailLinker.matchOnOpen(detectedTitle);
     new TrailOverlay(trailStore, detectedTitle, originalUrl).initialize();
+    agentContext.watchTrails(trailStore, detectedTitle);
   } catch (err) {
     console.warn("[Trail] Failed to initialize:", err);
   }
@@ -235,6 +238,7 @@ async function loadPdf(isFirstLaunch = false) {
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
     await constructViewer(pdfmodel, source.name);
+    const agentContext = new AgentContext(pdfmodel);
 
     await loadingOverlay.hide();
     await new Promise((resolve) =>
@@ -250,7 +254,7 @@ async function loadPdf(isFirstLaunch = false) {
       setTabTitle(detectedTitle);
     }
 
-    await initializeTrail(pdfmodel, detectedTitle, source.url);
+    await initializeTrail(pdfmodel, detectedTitle, source.url, agentContext);
   } catch (error) {
     console.error("[Main] Error loading PDF:", error);
     // The error screen below leaves the tab open, so nothing will reclaim the

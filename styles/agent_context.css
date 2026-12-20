@@ -1,0 +1,19 @@
+/* ===========================================
+   Agent context (src/ui/agent_context.ts)
+   ===========================================
+   Visually hidden, but laid out and in the accessibility tree, which is
+   what AI assistants such as Gemini in Chrome read. Not display:none or
+   aria-hidden: either would hide it from them too. */
+
+.agent-context {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

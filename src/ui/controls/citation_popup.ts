@@ -20,10 +20,7 @@ export interface ScholarResult {
 
 let sharedPopup: CitationPopup | null = null;
 
-/**
- * SPIKE (docs/plan_mime_handler.md, step 5b): the reader status region
- * listens here for each reference the popup shows. Delete with the spike.
- */
+/** Hears each reference the popup shows; the agent context keeps the last. */
 type ReferenceShownListener = (
   citation: Citation | null,
   reference: string,

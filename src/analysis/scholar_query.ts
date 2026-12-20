@@ -246,3 +246,186 @@ export function buildScholarQuery(reference: string): ScholarQuery {
   const query = text.split(" ").slice(0, MAX_QUERY_WORDS).join(" ");
   return { query: query || reference.trim(), title: null };
 }
+
+// ============================================
+// Result matching
+// ============================================
+
+/**
+ * Share of a result title's words that must appear in the reference. The
+ * real title sits in the entry almost word for word, so it scores near 1.
+ */
+const MIN_PRECISION = 0.8;
+
+/** Share of the extracted title's words that must appear in a result title. */
+const MIN_RECALL = 0.6;
+
+const STOPWORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "by",
+  "for",
+  "from",
+  "in",
+  "into",
+  "is",
+  "it",
+  "its",
+  "of",
+  "on",
+  "or",
+  "the",
+  "to",
+  "via",
+  "with",
+]);
+
+/**
+ * Words shorter than this only count as found when they match a whole word;
+ * longer ones may also be found across a split (`mea suring`).
+ */
+const MIN_SPLIT_WORD = 4;
+
+interface FoldedText {
+  /** Lowercased content words. */
+  tokens: Set<string>;
+  /** Every letter and digit run together, for words split by a stray space. */
+  squashed: string;
+}
+
+/**
+ * Lowercased content words, accents folded and hyphens dropped, so
+ * `Self-Attention` and `self- attention` (split at a line break) agree.
+ */
+function fold(text: string): FoldedText {
+  const words = normalizeReferenceText(text)
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/(\p{L})[-‐‑](?=\p{L})/gu, "$1")
+    .replace(/[^\p{L}\p{N}…]+/gu, " ")
+    .trim()
+    .split(" ");
+  const tokens = new Set<string>();
+  for (const word of words) {
+    // Scholar cuts long titles off with an ellipsis; the cut word won't match.
+    if (word.length < 2 || word.endsWith("…") || STOPWORDS.has(word)) continue;
+    tokens.add(word);
+  }
+  return { tokens, squashed: words.join("").replace(/…/g, "") };
+}
+
+/**
+ * Share of `from`'s words found in `within`: as a whole word, or for longer
+ * words anywhere in its letters, so a word a PDF split without a hyphen
+ * (`mea suring`) still counts.
+ */
+function overlap(from: Set<string>, within: FoldedText): number {
+  if (from.size === 0) return 0;
+  let hits = 0;
+  for (const token of from) {
+    if (
+      within.tokens.has(token) ||
+      (token.length >= MIN_SPLIT_WORD && within.squashed.includes(token))
+    ) {
+      hits++;
+    }
+  }
+  return hits / from.size;
+}
+
+/** Fewest content words a cut-off title needs before a prefix match counts. */
+const MIN_CUT_OFF_WORDS = 3;
+
+/** Below a full match, so a result that matches outright still wins. */
+const CUT_OFF_SCORE = 0.85;
+
+/**
+ * Whether the reference stops partway through its title and the result's
+ * title begins with what is there: the entry lost its last line
+ * (`… 2020. Language models are few-shot`), so the rest of the real title
+ * (`… learners`) is missing from it. Only when the title is the very end of
+ * the entry, since otherwise a longer result (`Attention is all you need in
+ * speech separation`) is a different paper.
+ */
+function isCutOffTitle(
+  result: FoldedText,
+  reference: FoldedText,
+  extractedTitle: string,
+): boolean {
+  const title = fold(extractedTitle);
+  if (title.tokens.size < MIN_CUT_OFF_WORDS) return false;
+  return (
+    reference.squashed.endsWith(title.squashed) &&
+    result.squashed.startsWith(title.squashed)
+  );
+}
+
+/**
+ * How well a Scholar result title matches the reference, from 0 to 1, or
+ * null when it doesn't match well enough to show.
+ *
+ * Precision asks whether the result's title appears in the reference. When
+ * the reference's own title was found, recall also asks whether that title
+ * is covered by the result, which stops a short result (`Deep learning`)
+ * from passing on a reference that merely contains its words.
+ */
+export function scoreScholarMatch(
+  resultTitle: string,
+  reference: string,
+  extractedTitle: string | null,
+): number | null {
+  const folded = fold(resultTitle);
+  const result = folded.tokens;
+  if (result.size === 0) return null;
+  const referenceText = fold(reference);
+
+  if (extractedTitle && isCutOffTitle(folded, referenceText, extractedTitle)) {
+    return CUT_OFF_SCORE;
+  }
+
+  const precision = overlap(result, referenceText);
+  if (precision < MIN_PRECISION) return null;
+
+  if (extractedTitle) {
+    const recall = overlap(fold(extractedTitle).tokens, folded);
+    if (recall < MIN_RECALL) return null;
+    return (precision + recall) / 2;
+  }
+
+  // Without a title to check against, a short result title is too easy to
+  // find inside the entry by chance.
+  if (result.size < 3 && precision < 1) return null;
+  if (result.size < 2) return null;
+  // A phrase from the title (`Mature lymphocyte populations`) passes as
+  // well as the whole title does, so the result that accounts for more of
+  // the entry ranks higher: 3 matching words score 0.75, 11 score 0.92.
+  const hits = Math.round(precision * result.size);
+  return (precision * hits) / (hits + 1);
+}
+
+/**
+ * The result that best matches the reference, keeping Scholar's order on
+ * ties, or null when none matches well enough.
+ */
+export function pickScholarMatch<T extends { title: string | null }>(
+  results: T[],
+  reference: string,
+  extractedTitle: string | null,
+): T | null {
+  let best: T | null = null;
+  let bestScore = 0;
+  for (const result of results) {
+    if (!result.title) continue;
+    const score = scoreScholarMatch(result.title, reference, extractedTitle);
+    if (score !== null && score > bestScore) {
+      best = result;
+      bestScore = score;
+    }
+  }
+  return best;
+}

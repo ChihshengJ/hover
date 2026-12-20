@@ -68,9 +68,13 @@ export async function probeViewerStructure(): Promise<void> {
 // read text that hover puts in the page. Off unless switched on from the
 // service worker console:
 //   chrome.storage.local.set({ probeArticle: "hidden" })
-// Values: "hidden" / "visible" write it into the top document at the PDF's
-// URL (through content.ts); "viewer-hidden" / "viewer-visible" write it into
-// hover's own frame. chrome.storage.local.remove("probeArticle") turns it off.
+// Values, for the top document at the PDF's URL (written through content.ts):
+//   "hidden"    the usual visually hidden CSS (1px, clipped)
+//   "visible"   a box on top of hover
+//   "offscreen" laid out at full size, but 10000px off the left edge
+//   "behind"    laid out at full size where hover is, but under hover's frame
+// and, for hover's own frame: "viewer-hidden", "viewer-visible".
+// chrome.storage.local.remove("probeArticle") turns it off.
 
 const VISUALLY_HIDDEN =
   "position:absolute;width:1px;height:1px;padding:0;margin:-1px;" +
@@ -81,6 +85,24 @@ const VISIBLE =
   "max-height:80vh;overflow:auto;padding:16px;background:#fff;color:#111;" +
   "font:14px/1.5 system-ui,sans-serif;border:1px solid #ccc;" +
   "border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.2);";
+
+const OFFSCREEN =
+  "position:absolute;top:0;left:-10000px;width:720px;" +
+  "font:14px/1.5 system-ui,sans-serif;";
+// The handler iframe in body's closed shadow root is position:absolute with
+// z-index auto, so a negative z-index paints this under it.
+const BEHIND =
+  "position:absolute;top:0;left:0;width:720px;z-index:-1;padding:16px;" +
+  "background:#fff;color:#111;font:14px/1.5 system-ui,sans-serif;";
+
+const STYLES: Record<string, string> = {
+  hidden: VISUALLY_HIDDEN,
+  visible: VISIBLE,
+  offscreen: OFFSCREEN,
+  behind: BEHIND,
+  "viewer-hidden": VISUALLY_HIDDEN,
+  "viewer-visible": VISIBLE,
+};
 
 const ARTICLE_HTML = `
   <h1>Lattice Folding in Paper Cranes</h1>
@@ -105,7 +127,11 @@ const ARTICLE_HTML = `
 async function placeProbeArticle(tabId: number): Promise<void> {
   const { probeArticle } = await chrome.storage.local.get("probeArticle");
   if (typeof probeArticle !== "string") return;
-  const style = probeArticle.endsWith("visible") ? VISIBLE : VISUALLY_HIDDEN;
+  const style = STYLES[probeArticle];
+  if (!style) {
+    console.warn("[Hover probe] unknown probeArticle:", probeArticle);
+    return;
+  }
 
   if (probeArticle.startsWith("viewer-")) {
     const article = document.createElement("article");

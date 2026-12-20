@@ -465,7 +465,7 @@ export class TextSelectionManager {
     const state = nativeState();
     if (this.#mirrored && sameState(state, this.#mirrored)) return;
     // The browser selected text in a mirror: the word under a right-click
-    // on macOS, a find-in-page match, Shift+arrows. Take it as ours, so it
+    // on macOS, a find-in-page match. Take it as ours, so it
     // is painted (the native one is transparent) and copies as ours does.
     const adopted = this.#fromNative();
     if (adopted) {

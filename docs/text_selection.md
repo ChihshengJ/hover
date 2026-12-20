@@ -228,9 +228,7 @@ there.
   mirror is **taken over**: mapped back through `caretOf`, it becomes the
   manager's anchor and focus and is painted. That covers:
   - the word Chrome selects under a right-click on macOS;
-  - a find-in-page match, which Chrome selects when its bar closes;
-  - Shift+arrows from a mirrored selection, which move the native selection
-    through the spans.
+  - a find-in-page match, which Chrome selects when its bar closes.
 - A `selectionchange` that leaves it anywhere else means someone else took
   it, and the manager drops its own selection. That someone could be:
   - a tool calling `removeAllRanges()`;
@@ -260,10 +258,9 @@ there.
 
 - **No auto-scroll** while a drag reaches the pane's edge. Chrome's PDF
   viewer and EmbedPDF don't have it either.
-- **No keyboard selection of its own** (Shift+arrows). From a mirrored
-  selection, the browser moves the native selection through the spans and
-  the manager follows it, but by DOM order and span layout, not char
-  geometry. Starting one needs a selection first, as there's no caret.
+- **No keyboard selection** (Shift+arrows). The viewer's arrow keys scroll
+  the pane (`window_controls.ts`), with or without Shift, so the browser
+  never moves the selection either.
 - **Rotated text** (vertical axis labels, the arXiv side banner) becomes one
   line per char. It selects and highlights char by char, and double-click
   picks a single char.

@@ -10,12 +10,15 @@
  * PDF pixel (night mode included, see viewer/night_tone.ts), and the body
  * background around them.
  *
- * The copy repeats only what the viewer paints under a page's text: the
- * body background (an image wallpaper, a gradient or a flat colour), each
- * page's drop shadow, its paper colour, its base canvas and its zoom detail
- * canvas, clipped to the pane it scrolls in. The layers over the canvas
- * (highlights, search hits, the selection, comment markers, drawings) are
- * left out, so the glass shows the page without them. See docs/liquid_glass.md "Safari and Firefox".
+ * The copy repeats what the viewer paints under a page's text: the body
+ * background (an image wallpaper, a gradient or a flat colour), each page's
+ * drop shadow, its paper colour, its base canvas and its zoom detail canvas,
+ * clipped to the pane it scrolls in. Over those it repaints the SVG overlay
+ * layers — search hits, then annotations (highlights, underlines, their
+ * outlines, finished drawings) — from their elements' geometry and computed
+ * style, so hover and selection shades and mid-transition values come along.
+ * HTML overlays (comment cards, the text selection, a stroke being drawn)
+ * are left out. See docs/liquid_glass.md "Safari and Firefox".
  */
 
 /** The layer box being captured, viewport CSS px. */
@@ -38,19 +41,51 @@ interface Shadow {
 /** How far past a page's box its shadow can reach, px. */
 const SHADOW_REACH = 40;
 
+/**
+ * The SVG overlay layers of a pane, bottom first (search hits sit at z-index
+ * 45 under the annotations' 50).
+ */
+const OVERLAY_LAYERS = [
+  "svg.search-highlight-layer",
+  "svg.annotation-svg-layer",
+];
+
+/** How far past an overlay group's fill box its strokes can reach, px. */
+const STROKE_REACH = 24;
+
 export class BackdropCapture {
   readonly canvas: HTMLCanvasElement;
+  /**
+   * Whether an overlay the last copy painted was mid-transition (a hover
+   * fade, the dimming of a rotated pane): the copy is stale by next frame.
+   */
+  animating = false;
   #ctx: CanvasRenderingContext2D;
   /** Canvas gradients built for background values, by value and viewport size. */
   #gradients = new Map<string, CanvasGradient | null>();
   /** Whether to paint an image wallpaper (false once one tainted a copy). */
   #images: boolean;
+  /** Watches the overlay layers met so far for marks added, moved or restyled. */
+  #overlayObserver: MutationObserver | null;
+  #observed = new WeakSet<Element>();
 
-  constructor({ images = true }: { images?: boolean } = {}) {
+  constructor({
+    images = true,
+    onOverlayChange,
+  }: { images?: boolean; onOverlayChange?: () => void } = {}) {
     this.#images = images;
     this.canvas = document.createElement("canvas");
     // Opaque: every pixel is painted, starting with the body background.
     this.#ctx = this.canvas.getContext("2d", { alpha: false })!;
+    this.#overlayObserver = onOverlayChange
+      ? new MutationObserver(onOverlayChange)
+      : null;
+  }
+
+  /** Stop watching the overlay layers. */
+  dispose() {
+    this.#overlayObserver?.disconnect();
+    this.#overlayObserver = null;
   }
 
   /**
@@ -68,6 +103,7 @@ export class BackdropCapture {
     // Draw in viewport CSS px from here on.
     ctx.setTransform(k, 0, 0, k, -box.left * k, -box.top * k);
     ctx.filter = "none";
+    this.animating = false;
 
     this.#paintBackground(ctx, box);
 
@@ -81,7 +117,31 @@ export class BackdropCapture {
       ctx.rect(r.left, r.top, r.width, r.height);
       ctx.clip();
       paintPages(ctx, area, box, k);
+      this.#paintOverlays(ctx, area, box);
       ctx.restore();
+    }
+  }
+
+  /** The SVG overlay layers of one pane, over its pages. */
+  #paintOverlays(
+    ctx: CanvasRenderingContext2D,
+    area: HTMLElement,
+    box: CaptureBox,
+  ) {
+    for (const selector of OVERLAY_LAYERS) {
+      for (const svg of area.querySelectorAll<SVGSVGElement>(selector)) {
+        if (this.#overlayObserver && !this.#observed.has(svg)) {
+          this.#observed.add(svg);
+          this.#overlayObserver.observe(svg, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+          });
+        }
+        if (paintOverlay(ctx, svg, box) && isAnimating(svg)) {
+          this.animating = true;
+        }
+      }
     }
   }
 
@@ -158,6 +218,153 @@ function paintPages(
     }
     ctx.restore();
   }
+}
+
+/**
+ * One SVG overlay layer: its marks that reach into the box, in document
+ * order, placed through the layer's viewBox and on-screen box (which carries
+ * a pinch's transform on the stage).
+ *
+ * @returns Whether anything of it reached into the box.
+ */
+function paintOverlay(
+  ctx: CanvasRenderingContext2D,
+  svg: SVGSVGElement,
+  box: CaptureBox,
+): boolean {
+  if (!svg.firstElementChild) return false;
+  const cs = getComputedStyle(svg);
+  if (cs.display === "none" || cs.visibility === "hidden") return false;
+  const alpha = Number(cs.opacity);
+  if (!(alpha > 0)) return false;
+
+  const r = svg.getBoundingClientRect();
+  const vb = svg.viewBox.baseVal;
+  let base = new DOMMatrix([1, 0, 0, 1, r.left, r.top]);
+  if (vb && vb.width > 0 && vb.height > 0) {
+    // preserveAspectRatio's default, xMidYMid meet.
+    const s = Math.min(r.width / vb.width, r.height / vb.height);
+    base = new DOMMatrix([
+      s,
+      0,
+      0,
+      s,
+      r.left + (r.width - vb.width * s) / 2 - vb.x * s,
+      r.top + (r.height - vb.height * s) / 2 - vb.y * s,
+    ]);
+  }
+
+  let painted = false;
+  for (const child of svg.children) {
+    if (!overlaps(child.getBoundingClientRect(), box, STROKE_REACH)) continue;
+    painted = true;
+    paintSvgNode(ctx, child as SVGElement, base, alpha);
+  }
+  return painted;
+}
+
+/** An overlay element and what it holds, as the SVG renderer draws it. */
+function paintSvgNode(
+  ctx: CanvasRenderingContext2D,
+  el: SVGElement,
+  parent: DOMMatrix,
+  parentAlpha: number,
+) {
+  const cs = getComputedStyle(el);
+  if (cs.display === "none") return;
+  const alpha = parentAlpha * Number(cs.opacity);
+  if (!(alpha > 0)) return;
+
+  let m = parent;
+  const own = (el as SVGGraphicsElement).transform?.baseVal.consolidate();
+  if (own) {
+    const t = own.matrix;
+    m = parent.multiply(new DOMMatrix([t.a, t.b, t.c, t.d, t.e, t.f]));
+  }
+
+  if (el instanceof SVGGElement) {
+    for (const child of el.children) {
+      paintSvgNode(ctx, child as SVGElement, m, alpha);
+    }
+    return;
+  }
+  if (cs.visibility === "hidden") return;
+
+  let shape: Path2D;
+  if (el instanceof SVGRectElement) {
+    const w = el.width.baseVal.value;
+    const h = el.height.baseVal.value;
+    if (!(w > 0 && h > 0)) return;
+    shape = new Path2D();
+    const rx = el.rx.baseVal.value;
+    const ry = el.ry.baseVal.value;
+    const radius = Math.min(rx || ry, w / 2, h / 2);
+    if (radius > 0 && typeof shape.roundRect === "function") {
+      shape.roundRect(el.x.baseVal.value, el.y.baseVal.value, w, h, radius);
+    } else {
+      shape.rect(el.x.baseVal.value, el.y.baseVal.value, w, h);
+    }
+  } else if (el instanceof SVGPathElement) {
+    const d = el.getAttribute("d");
+    if (!d) return;
+    shape = new Path2D(d);
+  } else {
+    return; // the layers draw nothing else
+  }
+
+  ctx.save();
+  ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+  const fill = paint(cs.fill);
+  if (fill) {
+    ctx.globalAlpha = alpha * Number(cs.fillOpacity);
+    ctx.fillStyle = fill;
+    ctx.fill(shape, cs.fillRule === "evenodd" ? "evenodd" : "nonzero");
+  }
+  const stroke = paint(cs.stroke);
+  const width = parseFloat(cs.strokeWidth);
+  if (stroke && width > 0) {
+    ctx.globalAlpha = alpha * Number(cs.strokeOpacity);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.lineCap = cs.strokeLinecap as CanvasLineCap;
+    ctx.lineJoin =
+      cs.strokeLinejoin === "round"
+        ? "round"
+        : cs.strokeLinejoin === "bevel"
+          ? "bevel"
+          : "miter";
+    const dash = cs.strokeDasharray;
+    if (dash && dash !== "none") {
+      ctx.setLineDash(
+        dash
+          .split(/[\s,]+/)
+          .map(parseFloat)
+          .filter((v) => v >= 0),
+      );
+      ctx.lineDashOffset = parseFloat(cs.strokeDashoffset) || 0;
+    }
+    ctx.stroke(shape);
+  }
+  ctx.restore();
+}
+
+/** A computed fill or stroke as a canvas colour, or null for none. */
+function paint(value: string): string | null {
+  if (!value || value === "none" || value.startsWith("url(")) return null;
+  if (value === "transparent" || value === "rgba(0, 0, 0, 0)") return null;
+  return value;
+}
+
+/**
+ * Whether a layer, or anything in it, has a transition or animation running.
+ * A finished animation that fills forwards is still listed, so it counts
+ * only while it plays.
+ */
+function isAnimating(svg: SVGSVGElement): boolean {
+  if (typeof svg.getAnimations !== "function") return false;
+  return svg
+    .getAnimations({ subtree: true })
+    .some((a) => a.playState === "running" || a.pending);
 }
 
 /**

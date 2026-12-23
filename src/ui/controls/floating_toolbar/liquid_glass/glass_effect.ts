@@ -470,10 +470,11 @@ export class GlassEffect {
    * rim from the copy around the live frost left a ring where the two
    * met, as no two pipelines agree to the level (Safari even frosts in the
    * display's encoding, not sRGB). The cost is that what the copy leaves
-   * out — highlights, search hits, the selection — doesn't show through the
+   * out — comment cards, the text selection — doesn't show through the
    * ball. The copy is refreshed on whatever can move the page under a
    * resting ball — scrolling, wheel and touch gestures, resizes, page
-   * renders — and by every animation frame in which the ball itself moved.
+   * renders, overlay marks added or restyled (and every frame while one
+   * fades) — and by every animation frame in which the ball itself moved.
    */
   #mountCapture() {
     const { lut, maxDisp } = buildBezelLUT(REFRACTION);
@@ -483,7 +484,9 @@ export class GlassEffect {
       bezelWidth: REFRACTION.bezelWidth,
       frost: [FROST.saturate, FROST.contrast, FROST.brightness],
     });
-    this.capture = new BackdropCapture();
+    this.capture = new BackdropCapture({
+      onOverlayChange: this._onCaptureTrigger,
+    });
     this.#captureDirty = true;
 
     const opts = { capture: true, passive: true };
@@ -513,7 +516,9 @@ export class GlassEffect {
       if (!this.capture) return;
       this.#captureDirty = true;
       if (this.rafId === null) this.#renderFrame();
-      if (--this.#captureFrames > 0) {
+      // That frame's copy may have kicked again (an overlay mid-transition)
+      // and so scheduled the next tick already.
+      if (this.#captureRaf === null && --this.#captureFrames > 0) {
         this.#captureRaf = requestAnimationFrame(tick);
       }
     };
@@ -549,13 +554,19 @@ export class GlassEffect {
     this.#captureDirty = false;
     this.#captureSig = sig;
     this.capture.capture(box, dpr);
+    // An overlay fading under the ball: keep copying until it settles.
+    if (this.capture.animating) this.#kickCapture();
     try {
       this.renderer.uploadBackdrop(this.capture.canvas);
     } catch (err) {
       // A cross-origin wallpaper without CORS taints the copy for good.
       // Start over without images: the rim then bends the page alone.
       console.warn("[hover] glass backdrop unreadable, dropping images", err);
-      this.capture = new BackdropCapture({ images: false });
+      this.capture.dispose();
+      this.capture = new BackdropCapture({
+        images: false,
+        onOverlayChange: this._onCaptureTrigger,
+      });
       this.#captureDirty = true;
     }
     return true;
@@ -593,6 +604,7 @@ export class GlassEffect {
     this.#stopLoop();
     if (this.#captureRaf !== null) cancelAnimationFrame(this.#captureRaf);
     this.#captureRaf = null;
+    this.capture?.dispose();
     this.capture = null;
     this.#captureSig = "";
     this.#dragSynced = false;

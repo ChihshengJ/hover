@@ -13,9 +13,9 @@
  * The copy repeats only what the viewer paints under a page's text: the
  * body background (an image wallpaper, a gradient or a flat colour), each
  * page's drop shadow, its paper colour, its base canvas and its zoom detail
- * canvas, clipped to the pane it scrolls in. The DOM layers over the canvas
- * (highlights, search hits, the selection) are left out, so the bent rim
- * shows the page without them. See docs/liquid_glass.md "Safari and Firefox".
+ * canvas, clipped to the pane it scrolls in. The layers over the canvas
+ * (highlights, search hits, the selection, comment markers, drawings) are
+ * left out, so the glass shows the page without them. See docs/liquid_glass.md "Safari and Firefox".
  */
 
 /** The layer box being captured, viewport CSS px. */

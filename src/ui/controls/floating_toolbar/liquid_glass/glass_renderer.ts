@@ -6,8 +6,9 @@
  * the shader (fwidth), not by the context. Survives context loss by
  * rebuilding GL state and asking the owner to re-render.
  *
- * With setRefraction() it also draws the bent rim, from a backdrop the owner
- * uploads each time it changes (uploadBackdrop; Safari/Firefox only).
+ * With setRefraction() it also draws the page behind the glass, bent along
+ * the rim, frosted and toned, from a backdrop the owner uploads each time it
+ * changes (uploadBackdrop; Safari/Firefox only).
  */
 
 import { VERT_SRC, FRAG_SRC } from "./glass_shaders.js";
@@ -15,15 +16,13 @@ import { VERT_SRC, FRAG_SRC } from "./glass_shaders.js";
 import type { GlowState } from "./glow_state.js";
 import type { GooState } from "./goo_state.js";
 
-/** What the rim refraction needs besides the backdrop itself. */
+/** What the captured-backdrop refraction needs besides the backdrop itself. */
 export interface RefractionParams {
   /** Bezel displacement, px, from buildBezelLUT(). */
   lut: Float64Array;
   /** Band width, px: the LUT spans depth 0..bezelWidth. */
   bezelWidth: number;
-  /** Depth, px, where the band starts fading out into the plain frost. */
-  fadeFrom: number;
-  /** saturate, contrast, brightness — the backdrop layer's CSS filter. */
+  /** saturate, contrast, brightness — the frost the shader applies. */
   frost: [number, number, number];
 }
 
@@ -161,8 +160,9 @@ export class GlassRenderer {
   }
 
   /**
-   * Turn on the rim refraction (see glass_shaders.ts). The backdrop arrives
-   * separately, through uploadBackdrop(); until it does, nothing is bent.
+   * Draw the glass over a captured backdrop (see glass_shaders.ts). The
+   * backdrop arrives separately, through uploadBackdrop(); until it does,
+   * the glass is drawn over nothing.
    */
   setRefraction(params: RefractionParams) {
     this.refraction = params;
@@ -262,7 +262,7 @@ export class GlassRenderer {
     const refr = this.refraction;
     gl.uniform1f(u.u_refract, refr && this.#hasBackdrop ? 1 : 0);
     if (refr) {
-      gl.uniform3f(u.u_bezel, refr.bezelWidth, refr.lut.length, refr.fadeFrom);
+      gl.uniform2f(u.u_bezel, refr.bezelWidth, refr.lut.length);
       gl.uniform3fv(u.u_frost, refr.frost);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.#lutTex);

@@ -13,10 +13,14 @@
  * There is deliberately no dome/specular lighting: the depth cue comes
  * from the refracted rim. On Chromium the backdrop layer bends the live
  * page itself (refraction_map.ts), and this pass only supplies tint, the
- * bright glass edge and the shadow. Elsewhere (u_refract = 1) it also
- * draws the bent rim, from a copy of the page behind the ball
- * (backdrop_capture.ts), under the rest: the same bezel LUT, frost and
- * tone, so the band meets the backdrop layer's plain frost without a seam.
+ * bright glass edge and the shadow. Elsewhere (u_refract = 1) it draws the
+ * whole interior too, under the rest, from a copy of the page behind the
+ * ball (backdrop_capture.ts): bent along the same bezel LUT, then frosted
+ * and toned as the backdrop layer's CSS filter would. The backdrop layer
+ * is off there. One image for the whole ball: a bent rim from the copy over
+ * the compositor's live frost needed the two to match pixel for pixel,
+ * and they never quite did (colour management, display profile, timing),
+ * which showed as a ring where the band faded out.
  * Output is premultiplied alpha.
  */
 
@@ -43,11 +47,11 @@ uniform vec2  u_grad;   // unit direction of the tint gradient, y-down
 uniform float u_night;  // 0 = day, 1 = night
 uniform vec3  u_glow;   // pointer glow: center x, y (CSS px), intensity 0..1
 
-// Rim refraction from a captured backdrop (Safari/Firefox; 0 on Chromium).
+// The interior from a captured backdrop (Safari/Firefox; 0 on Chromium).
 uniform float     u_refract;
 uniform sampler2D u_backdrop; // the page behind the layer box, same box as this canvas
 uniform sampler2D u_lut;      // bezel displacement, px, over depth 0..u_bezel.x
-uniform vec3      u_bezel;    // band width px, LUT length, depth where the band fades in, px
+uniform vec2      u_bezel;    // band width px, LUT length
 uniform vec3      u_frost;    // saturate, contrast, brightness — the backdrop layer's CSS stack
 
 // ── Edge-rim knobs. Tunable. ────────────────────────────────────────
@@ -231,20 +235,20 @@ void main() {
   // Premultiplied output; the shadow is pure black so it only adds alpha.
   vec4 glass = vec4(col * body, alpha * body + shadow);
 
-  // The bent rim, under everything above. Same mapping as the Chromium
-  // displacement map (refraction_map.ts computeDisplacementField): depth e
-  // into the band picks a displacement off the LUT, and the page is read
-  // that far inward along the normal. Deeper in, the displacement has
-  // fallen under a px, and the band fades out to let the backdrop layer's
-  // live frost show: the two agree there, up to the copy's lag behind an
-  // async scroll.
-  if (u_refract > 0.5 && body > 0.0 && e < u_bezel.x) {
-    float n = u_bezel.y;
-    float t = (e / u_bezel.x) * (n - 1.0);
-    float disp = textureLod(u_lut, vec2((t + 0.5) / n, 0.5), 0.0).r;
-    vec3 bent = frost(backdropBlurred(p - g * disp));
-    float a = smoothstep(u_bezel.x, u_bezel.z, e) * body;
-    glass += (1.0 - glass.a) * vec4(bent * a, a);
+  // The page behind the glass, under everything above. Same mapping as the
+  // Chromium displacement map (refraction_map.ts computeDisplacementField):
+  // depth e into the band picks a displacement off the LUT, and the page is
+  // read that far inward along the normal; deeper in, it is read in place.
+  // Opaque over the whole body, like the backdrop layer it stands in for.
+  if (u_refract > 0.5 && body > 0.0) {
+    float disp = 0.0;
+    if (e < u_bezel.x) {
+      float n = u_bezel.y;
+      float t = (e / u_bezel.x) * (n - 1.0);
+      disp = textureLod(u_lut, vec2((t + 0.5) / n, 0.5), 0.0).r;
+    }
+    vec3 page = frost(backdropBlurred(p - g * disp));
+    glass += (1.0 - glass.a) * vec4(page * body, body);
   }
   outColor = glass;
 }

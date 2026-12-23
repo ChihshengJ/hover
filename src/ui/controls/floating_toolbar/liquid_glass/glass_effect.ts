@@ -9,14 +9,15 @@
  *      canvases, night mode and all) without any texture capture.
  *      On Chromium the frost is routed through an SVG feDisplacementMap
  *      filter that adds physically-derived refraction and masks itself to
- *      the smooth-min field (see refraction_map.js); elsewhere it is
- *      clipped per frame to the analytic Bézier metaball outline.
+ *      the smooth-min field (see refraction_map.js). Where that filter
+ *      isn't available (Safari, Firefox) the layer is off, and the canvas
+ *      below draws what it would have shown.
  *   2. `.glass-canvas`  — the WebGL2 pass drawing silhouette tint, the lit
  *      edge rim and drop shadow from the same two-circle field (see
- *      glass_shaders.js). Where the backdrop can't refract (Safari,
- *      Firefox), it also draws the bent rim over the frost, from a copy of
- *      the page behind the ball (backdrop_capture.ts), refreshed whenever
- *      the page or the ball moves.
+ *      glass_shaders.js). On Safari and Firefox it also draws the page
+ *      behind the glass, bent along the rim, frosted and toned, from a copy
+ *      of the page (backdrop_capture.ts) refreshed whenever the page or the
+ *      ball moves.
  *
  * Rendering is on-demand: a rAF loop runs only while the goo physics are
  * unsettled (drag, spring return, click impulse); idle cost is one cached
@@ -110,17 +111,11 @@ const REFRACTION: BezelLUTOptions & {
 const REFRACTION_FILTER_ID = "hover-glass-refraction";
 
 /**
- * The backdrop layer's plain frost where it can't refract (Safari, Firefox),
- * written onto it inline, and the same numbers the shader tones the bent rim
- * with, so the two meet without a seam. Same flat-field fit as REFRACTION's
- * tone: contrast then brightness is the CSS spelling of out = in + offset.
+ * The frost the shader applies to the page copy (Safari, Firefox): the CSS
+ * fallback's numbers in liquid_glass.css, after a 1px blur. Contrast then
+ * brightness is the CSS spelling of REFRACTION's out = in + offset.
  */
-const FROST = { blur: 1, saturate: 0.8, contrast: 0.84, brightness: 1.184 };
-/**
- * Depth, px, where the captured rim starts fading into the plain frost:
- * the displacement is about 1px there and gone by the band's inner end.
- */
-const CAPTURE_FADE_FROM = 17;
+const FROST = { saturate: 0.8, contrast: 0.84, brightness: 1.184 };
 /**
  * Frames the backdrop is re-captured after the last scroll, wheel or touch
  * event. A pinch moves the pages by a transform set in its own frame
@@ -179,7 +174,7 @@ export class GlassEffect {
   renderer: GlassRenderer | null;
   refractionSvg: SVGSVGElement | null;
   refraction: RefractionState | null;
-  /** The page copy the bent rim reads, where the backdrop can't refract. */
+  /** The page copy the glass draws, where the backdrop can't refract. */
   capture: BackdropCapture | null = null;
   /** Something behind the ball changed since the last capture. */
   #captureDirty = true;
@@ -187,6 +182,8 @@ export class GlassEffect {
   #captureSig = "";
   #captureFrames = 0;
   #captureRaf: number | null = null;
+  /** The drag loop took the copy last frame; see afterDragWrites. */
+  #dragSynced = false;
   _onCaptureTrigger: () => void;
   /** Page renders (they set data-tone) change the pixels behind the ball. */
   _toneObserver: MutationObserver;
@@ -465,13 +462,18 @@ export class GlassEffect {
   }
 
   /**
-   * Rim refraction where the backdrop filter can only frost (Safari,
-   * Firefox): the WebGL pass bends a copy of the page behind the ball
-   * (backdrop_capture.ts) along the same bezel, and the backdrop layer keeps
-   * the live frost for the middle. The copy is refreshed on whatever can
-   * move the page under a resting ball — scrolling, wheel and touch
-   * gestures, resizes, page renders — and by every animation frame in which
-   * the ball itself moved.
+   * Refraction where the backdrop filter can only frost (Safari, Firefox):
+   * the WebGL pass draws the whole interior from a copy of the page behind
+   * the ball (backdrop_capture.ts), bent along the same bezel and frosted
+   * in the shader, and the backdrop layer is off (data-glass-refract
+   * "capture" in liquid_glass.css). One source for the whole ball: a bent
+   * rim from the copy around the live frost left a ring where the two
+   * met, as no two pipelines agree to the level (Safari even frosts in the
+   * display's encoding, not sRGB). The cost is that what the copy leaves
+   * out — highlights, search hits, the selection — doesn't show through the
+   * ball. The copy is refreshed on whatever can move the page under a
+   * resting ball — scrolling, wheel and touch gestures, resizes, page
+   * renders — and by every animation frame in which the ball itself moved.
    */
   #mountCapture() {
     const { lut, maxDisp } = buildBezelLUT(REFRACTION);
@@ -479,17 +481,10 @@ export class GlassEffect {
     this.renderer.setRefraction({
       lut,
       bezelWidth: REFRACTION.bezelWidth,
-      fadeFrom: CAPTURE_FADE_FROM,
       frost: [FROST.saturate, FROST.contrast, FROST.brightness],
     });
     this.capture = new BackdropCapture();
     this.#captureDirty = true;
-
-    const filter =
-      `blur(${FROST.blur}px) saturate(${FROST.saturate * 100}%) ` +
-      `contrast(${FROST.contrast}) brightness(${FROST.brightness})`;
-    this.backdrop.style.setProperty("backdrop-filter", filter);
-    this.backdrop.style.setProperty("-webkit-backdrop-filter", filter);
 
     const opts = { capture: true, passive: true };
     window.addEventListener("scroll", this._onCaptureTrigger, opts);
@@ -525,10 +520,14 @@ export class GlassEffect {
     this.#captureRaf = requestAnimationFrame(tick);
   }
 
-  /** Re-capture the backdrop when it changed or the ball moved over it. */
-  #updateCapture() {
+  /**
+   * Re-capture the backdrop when it changed or the ball moved over it.
+   *
+   * @returns Whether a new copy was taken.
+   */
+  #updateCapture(): boolean {
     const rect = this.gooContainer.getBoundingClientRect();
-    if (!rect.width) return;
+    if (!rect.width) return false;
     const k = rect.width / CONTAINER_SIZE;
     const box = {
       left: rect.left - MARGIN * k,
@@ -542,11 +541,11 @@ export class GlassEffect {
       box.left + box.size <= 0 ||
       box.top + box.size <= 0
     ) {
-      return;
+      return false;
     }
     const dpr = this.renderer.dpr;
     const sig = `${box.left},${box.top},${box.size},${dpr}`;
-    if (!this.#captureDirty && sig === this.#captureSig) return;
+    if (!this.#captureDirty && sig === this.#captureSig) return false;
     this.#captureDirty = false;
     this.#captureSig = sig;
     this.capture.capture(box, dpr);
@@ -559,6 +558,7 @@ export class GlassEffect {
       this.capture = new BackdropCapture({ images: false });
       this.#captureDirty = true;
     }
+    return true;
   }
 
   /**
@@ -595,6 +595,7 @@ export class GlassEffect {
     this.#captureRaf = null;
     this.capture = null;
     this.#captureSig = "";
+    this.#dragSynced = false;
     const opts = { capture: true };
     window.removeEventListener("scroll", this._onCaptureTrigger, opts);
     window.removeEventListener("wheel", this._onCaptureTrigger, opts);
@@ -688,6 +689,24 @@ export class GlassEffect {
     this.#wake();
   }
 
+  /**
+   * DragController calls this from its rAF callback once that frame's writes
+   * (the goo's drag transform, the drag scroll) are in. Its callback runs
+   * after this effect's tick, so the tick's copy is a frame behind what the
+   * frame paints: the glass shows the page where it was, not where the page
+   * around it is (measured: 38px behind in a fast drag scroll). Taking the
+   * copy here puts it on the painted frame, and the next tick leaves it be.
+   *
+   * @param wrote The drag moved the goo or scrolled the page this frame.
+   */
+  afterDragWrites(wrote: boolean) {
+    if (!this.enabled || !this.capture) return;
+    if (wrote) this.#captureDirty = true;
+    this.#dragSynced = false;
+    if (this.#updateCapture()) this.#renderFrame();
+    this.#dragSynced = true;
+  }
+
   /** Click bounce. */
   pulse() {
     if (!this.enabled) return;
@@ -732,7 +751,13 @@ export class GlassEffect {
   #renderFrame() {
     if (!this.renderer) return;
     const s = this.state.sample();
-    if (this.capture) this.#updateCapture();
+    if (this.capture) {
+      // Mid-drag, the drag loop takes the copy after its writes; one taken
+      // here would be a frame stale. Only one frame's pass: if the loop
+      // stops (a jump), the tick takes the copy again.
+      if (this.#dragSynced) this.#dragSynced = false;
+      else this.#updateCapture();
+    }
     this.renderer.render(s, this.style, this.glow.sample());
     this.#updateTextColor(false);
 
@@ -741,6 +766,8 @@ export class GlassEffect {
       this.#updateRefractionMap(s);
       return;
     }
+    // Capture mode: the canvas draws the interior; the backdrop layer is off.
+    if (this.capture) return;
 
     // Fallback frost shaping: trace the clip from the same smooth-min
     // field the shader draws, so the taper gets frosted too (an analytic

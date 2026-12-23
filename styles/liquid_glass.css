@@ -59,20 +59,20 @@
    night mode included). GlassEffect shapes it per frame — via clip-path to
    the field's outline here, or via the refraction filter's own coverage
    mask in the Chromium rule below (no clip-path: the two outlines disagree
-   at the bridge taper). Safari and Firefox keep this frost for the middle
-   of the ball; the WebGL canvas draws the bent rim over it from a copy of
-   the page (backdrop_capture.ts). Ancestors must not carry filter/opacity
-   — those become backdrop roots and blank the blur. */
+   at the bridge taper). On Safari and Firefox it is off (rule below), and
+   the WebGL canvas draws the whole interior from a copy of the page
+   (backdrop_capture.ts). Ancestors must not carry filter/opacity — those
+   become backdrop roots and blank the blur. */
 [data-glass="on"] .glass-backdrop {
   position: absolute;
   inset: -60px; /* keep in sync with MARGIN in glass_effect.js */
   pointer-events: none;
   z-index: 0;
   /* Contrast then brightness is the CSS spelling of out = in + offset.
-     On Safari and Firefox GlassEffect writes FROST (glass_effect.ts) over
-     this inline, so the shader tones the bent rim with the very numbers
-     the frost uses; keep the two the same. Chromium replaces it with the
-     refraction filter below. */
+     FROST in glass_effect.ts repeats these numbers for the shader on
+     Safari and Firefox; keep the two the same. Chromium replaces this with
+     the refraction filter below. It stays as the frost of last resort,
+     where neither refraction mounts. */
   backdrop-filter: blur(1px) saturate(80%) contrast(0.84) brightness(1.184);
   -webkit-backdrop-filter: blur(1px) saturate(80%) contrast(0.84)
     brightness(1.184);
@@ -98,6 +98,13 @@
 [data-glass="on"][data-glass-refract="on"] .glass-backdrop {
   backdrop-filter: url(#hover-glass-refraction);
   -webkit-backdrop-filter: url(#hover-glass-refraction);
+}
+
+/* Safari/Firefox (data-glass-refract="capture"): the WebGL canvas draws the
+   page behind the glass from a copy, frost included, so the live frost
+   would only be a second image to line up with it. */
+[data-glass="on"][data-glass-refract="capture"] .glass-backdrop {
+  display: none;
 }
 
 /* WebGL pass: tint, fresnel rim, specular, drop shadow.

@@ -470,8 +470,8 @@ export class GlassEffect {
    * rim from the copy around the live frost left a ring where the two
    * met, as no two pipelines agree to the level (Safari even frosts in the
    * display's encoding, not sRGB). The cost is that what the copy leaves
-   * out — comment cards, the text selection — doesn't show through the
-   * ball. The copy is refreshed on whatever can move the page under a
+   * out — the text selection, a stroke being drawn — doesn't show through
+   * the ball. The copy is refreshed on whatever can move the page under a
    * resting ball — scrolling, wheel and touch gestures, resizes, page
    * renders, overlay marks added or restyled (and every frame while one
    * fades) — and by every animation frame in which the ball itself moved.

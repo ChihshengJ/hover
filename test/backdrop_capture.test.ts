@@ -1,6 +1,7 @@
 /**
  * The CSS readers behind the glass ball's backdrop copy
- * (src/ui/controls/floating_toolbar/liquid_glass/backdrop_capture.ts).
+ * (src/ui/controls/floating_toolbar/liquid_glass/backdrop_capture.ts and
+ * overlay_paint.ts).
  */
 
 import { describe, test, expect } from "bun:test";
@@ -9,6 +10,7 @@ import {
   parseLinearGradient,
   parseShadow,
 } from "../src/ui/controls/floating_toolbar/liquid_glass/backdrop_capture.js";
+import { parseShadows } from "../src/ui/controls/floating_toolbar/liquid_glass/overlay_paint.js";
 
 /** The gradient line's ends, to float precision. */
 function expectLine(
@@ -93,5 +95,45 @@ describe("parseShadow", () => {
     ).toBe(1);
     expect(parseShadow("rgb(0, 0, 0) 0px 0px 4px 0px inset")).toBeNull();
     expect(parseShadow("none")).toBeNull();
+  });
+});
+
+describe("parseShadows", () => {
+  test("reads every shadow, inset or not, front first", () => {
+    // A comment card's box-shadow as getComputedStyle reports it.
+    expect(
+      parseShadows(
+        "rgba(255, 255, 255, 0.4) 0px 1px 10px 1px inset, rgba(0, 0, 0, 0.4) 0px 3px 8px 0px",
+      ),
+    ).toEqual([
+      {
+        color: "rgba(255, 255, 255, 0.4)",
+        x: 0,
+        y: 1,
+        blur: 10,
+        spread: 1,
+        inset: true,
+      },
+      {
+        color: "rgba(0, 0, 0, 0.4)",
+        x: 0,
+        y: 3,
+        blur: 8,
+        spread: 0,
+        inset: false,
+      },
+    ]);
+  });
+
+  test("takes inset first too, and none as no shadows", () => {
+    expect(parseShadows("inset rgb(0, 0, 0) -2px 0px 8px")[0]).toEqual({
+      color: "rgb(0, 0, 0)",
+      x: -2,
+      y: 0,
+      blur: 8,
+      spread: 0,
+      inset: true,
+    });
+    expect(parseShadows("none")).toEqual([]);
   });
 });

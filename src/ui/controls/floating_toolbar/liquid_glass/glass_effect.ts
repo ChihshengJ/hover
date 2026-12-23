@@ -61,24 +61,43 @@ const NIGHT_GRAD_DEG = 140;
  * animation frame re-splats it over the live metaball SDF, so the
  * refraction rides the whole goo — ball, blob and bridge.
  * All lengths are CSS px. Tunable.
+ *
+ * The values are fitted to SwiftUI's `.glassEffect(.clear, in: Circle())`
+ * on a 70pt circle (macOS 27), measured by rendering both over gray ramps
+ * and solving for where each output pixel samples the backdrop. Apple's
+ * displacement lives in a fixed ~18px band at the rim and grows to about
+ * the radius at the edge, so the outermost pixels show a mirrored, squeezed
+ * copy of the interior; the middle is unbent. This bezel reproduces that
+ * curve to within 0.4px. Its tone (frost/saturate/toneSlope/toneOffset)
+ * is the same measurement's flat-field response.
  */
 const REFRACTION: BezelLUTOptions & {
   frostBlur: number;
+  frostBlurPost: number;
   frostSaturate: number;
+  toneSlope: number;
+  toneOffset: number;
 } = {
-  // Height cross-section: "circle" | "squircle" | "concave". "circle" curves
-  // all the way to the center; "squircle" flattens past the outer ~15% of
-  // the band, which leaves everything deeper (the bridge!) unrefracted.
-  profile: "circle",
-  // Band that bends light, measured inward from the silhouette. At BALL_R
-  // the dome spans the whole goo — ball, blob and the bridge saddle all
-  // refract as one liquid body. Shrink it for a flat-topped, rim-only look.
-  bezelWidth: 25,
-  bezelHeight: 15, // surface rise across the band — steeper = stronger bend
-  thickness: 25, // flat glass depth under the dome — amplifies the bend
+  // Height cross-section: "circle" | "squircle" | "concave". "squircle"
+  // stays steep at the rim and flattens inside, which is the Apple shape.
+  // "circle" bends all the way to the center instead.
+  profile: "squircle",
+  // Band that bends light, measured inward from the silhouette. Deeper than
+  // this the glass is flat and the backdrop passes straight through.
+  bezelWidth: 26,
+  bezelHeight: 30, // surface rise across the band — steeper = stronger bend
+  thickness: 10, // flat glass depth under the dome — amplifies the bend
   refractiveIndex: 2, // 1.5 ≈ glass, 1.33 ≈ water; higher = stronger
-  frostBlur: 0, // baked into the SVG filter; mirror the CSS fallback
-  frostSaturate: 2, // (blur(2px) saturate(150%)) when changing these
+  // Baked into the SVG filter; mirror the CSS fallback in liquid_glass.css
+  // when changing these. Apple's clear glass blurs lightly, slightly
+  // desaturates, and lifts the backdrop: out = in * slope + offset (sRGB).
+  // The offset is a little under Apple's 0.127 because the canvas tint
+  // above it adds the rest.
+  frostBlur: 0.8, // before the displacement
+  frostBlurPost: 0.5, // after it; the two add to about 1px
+  frostSaturate: 0.8,
+  toneSlope: 1,
+  toneOffset: 0.092,
 };
 const REFRACTION_FILTER_ID = "hover-glass-refraction";
 
@@ -345,17 +364,27 @@ export class GlassEffect {
     svg.style.position = "absolute";
     svg.style.width = "0";
     svg.style.height = "0";
+    // Most of the frost blurs before the displacement, as Apple's glass
+    // does: the squeezed copy at the rim keeps its detail instead of
+    // smearing. feDisplacementMap samples nearest-neighbour, so a little
+    // blur after it hides the grain where the map changes fastest.
     // The feComposite masks the output with the map's alpha, which is the silhouette.
     svg.innerHTML = `
       <defs>
         <filter id="${REFRACTION_FILTER_ID}" x="0" y="0" width="${size}" height="${size}"
                 filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
           <feImage x="0" y="0" width="${size}" height="${size}" result="map" />
-          <feDisplacementMap in="SourceGraphic" in2="map" scale="0"
+          <feGaussianBlur in="SourceGraphic" stdDeviation="${REFRACTION.frostBlur}" result="frosted" />
+          <feDisplacementMap in="frosted" in2="map" scale="0"
                              xChannelSelector="R" yChannelSelector="G" result="refracted" />
-          <feGaussianBlur in="refracted" stdDeviation="${REFRACTION.frostBlur}" result="frosted" />
-          <feColorMatrix in="frosted" type="saturate" values="${REFRACTION.frostSaturate}" result="tinted" />
-          <feComposite in="tinted" in2="map" operator="in" />
+          <feGaussianBlur in="refracted" stdDeviation="${REFRACTION.frostBlurPost}" result="smoothed" />
+          <feColorMatrix in="smoothed" type="saturate" values="${REFRACTION.frostSaturate}" result="tinted" />
+          <feComponentTransfer in="tinted" result="toned">
+            <feFuncR type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
+            <feFuncG type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
+            <feFuncB type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
+          </feComponentTransfer>
+          <feComposite in="toned" in2="map" operator="in" />
         </filter>
       </defs>
     `;

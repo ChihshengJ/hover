@@ -25,7 +25,7 @@ Ours does four cheap things per pixel:
 
 1. Am I inside? Evaluate the SDF. Use smoothstep (a soft threshold) around zero so the edge fades over ~1px instead of stair-stepping — that's the anti-aliasing.
 2. Tint. Inside pixels get your ball gradient color at very low opacity, so the glass has a hint of body.
-3. Edge rim. Take the SDF's gradient — which direction is "outward" from here. Pixels within ~2.5px of the edge get a white glow: strwhen outward points toward the top-left (the light), om-right, faint elsewhere. same visual language as yourtool buttons' inset shadows. This used to be a fake 3t; we deleted that because the real refraction belownow provides the depth cue, and two competing cues looked odd.
+3. Edge rim. Take the SDF's gradient — which direction is "outward" from here. Near the edge, add light: a hairline in the outer px plus a glow fading over a few px inward, both strongest where outward points straight up or down, nothing at the sides. The left and right edges get a dark hairline instead. The rim adds to the backdrop rather than covering it. Shape and gains are measured from SwiftUI's `.glassEffect(.clear)` (see "Matching Apple's glass" below).
 4. Shadow. Re-ask the SDF a few pixels up from the current position; if that shifted point is inside, this pixel is under the ball → darken slightly. that's a drop shadow for free, match
 
 Because everything derives from the SDF, when the blob stretches out, tint, rim and shadow all stretch with it. no shapes to update — the formula's inputs changed, and every pixel re-answers.
@@ -43,9 +43,11 @@ Step 2 — painting, every frame. Walk over a 200×200 canvas. For each pixel, a
 The full filter graph is then plain SVG-filter plumbing you can read top to bottom:
 
 feImage → the map we just painted
+feGaussianBlur → frost, before the bend so the squeezed rim keeps its detail
 feDisplacementMap → bend the page backdrop using map R/G
-feGaussianBlur → frost (yours is currently 0)
-feColorMatrix → saturation boost
+feGaussianBlur → a little more, to hide feDisplacementMap's nearest-neighbour grain
+feColorMatrix → saturation (0.8: slightly muted)
+feComponentTransfer → lift: out = in + toneOffset
 feComposite "in" → cut out the goo shape with the map's ALPHA channel
 
 That last line is the fix from our final round. While painting the map we also write "is this pixel inside the goo?" into its alpha (with a soft 1.5px edge), and the filter clips its own output with it. Why alpha and not a spare colour channel: see "The refraction map" below.
@@ -76,3 +78,16 @@ One asterisk: SVG filters as backdrop-filter only render in Chromium — Safari 
 Your mental model in one paragraph
 
 One math function defines the goo. The GPU canvas asks it per-pixel to paint what's on the glass; a per-frame image asks it per-pixel to tell the browser how to bend and mask what's behind the glass; and the physics just wiggles that function's inputs. Every knob you've been tuning is either reshaping the glass hill (REFRA light (RIM_* in the shader), or changing the fluid'sbehavior (goo_state.js).
+
+## Matching Apple's glass
+
+The REFRACTION constants and the shader's rim knobs are fitted to SwiftUI's `.glassEffect(.clear, in: Circle())` on a 70pt circle (macOS 27). The method: render the native circle over flat grays and over gray ramps in x and y, capture the window, and invert. The flat grays give the tone (out = 0.954·in + 0.127, linear in sRGB), and the ramps give, per output pixel, the backdrop point it samples. Run our page through the same captures in headless Chrome and compare.
+
+What Apple's clear glass does:
+
+- **Refraction.** Inward displacement lives in a band about 18pt wide at the rim. It scales with the radius (about R·(1 − e/24)^3.5, with e the depth in pt) and reaches nearly R at the edge. The outermost pixels therefore show a mirrored, squeezed copy of the middle, and the middle is unbent. The squircle bezel (width 26, height 30, thickness 10, n = 2) reproduces the curve to within 0.4px.
+- **Frost.** A blur of about 1pt, applied before the bend; saturation about 0.8.
+- **Rim.** Additive light along the vertical axis (about +0.5 at the edge, with a glow that falls off as exp(−e/2.1)), plus a dark hairline at the left and right edges. It looks the same in light and dark appearance.
+- **Shadow.** None on `.clear`; a barely visible one on `.regular`.
+
+`.regular` is the same lens under a much heavier white veil (out ≈ 0.48·in + 0.52), with the refraction mostly washed out.

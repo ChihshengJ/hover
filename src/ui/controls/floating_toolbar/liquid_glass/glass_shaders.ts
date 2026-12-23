@@ -5,9 +5,10 @@
  * field (two circles combined with a polynomial smooth-min):
  *   - silhouette  → smoothstep over the distance, AA'd with fwidth,
  *   - drop shadow → the same field sampled at a downward offset,
- *   - edge rim    → a thin band at the silhouette, brightest toward the
- *                   fixed top-left light with a dimmer counter-edge —
- *                   the same language as the tool buttons' inset shadows.
+ *   - edge rim    → a bright hairline plus a soft inner glow, lit from
+ *                   above and below, and a dark hairline on the left and
+ *                   right edges. Shape and gains are measured from SwiftUI's
+ *                   clear glassEffect (see REFRACTION in glass_effect.ts).
  *
  * There is deliberately no dome/specular lighting: the depth cue comes
  * from the backdrop layer (frost everywhere; live rim refraction on
@@ -41,17 +42,30 @@ uniform float u_night;  // 0 = day, 1 = night
 uniform vec3  u_glow;   // pointer glow: center x, y (CSS px), intensity 0..1
 
 // ── Edge-rim knobs. Tunable. ────────────────────────────────────────
-// Width of the lit band inside the silhouette, px.
-const float RIM_WIDTH   = 2.5;
-// Falloff shaping: > 1 hugs the edge tighter, < 1 bleeds inward.
-const float RIM_FALLOFF = 1.2;
-// Gains for the light-facing edge, the opposite edge, and everywhere.
-const float RIM_MAIN    = 0.95;
-const float RIM_COUNTER = 0.55;
-const float RIM_AMBIENT = 0.12;
-// Unit direction toward the light, y-down (top-left, matching the
-// app's shadow language and the tool buttons' inset highlights).
-const vec2  RIM_LIGHT   = vec2(-0.5547, -0.8321);
+// Measured on Apple's clear glass: the highlight is added to the backdrop
+// (not blended over it), lit along the vertical axis (top and bottom
+// edges equally, nothing at the sides), and has two parts: a hairline in
+// the outer px and a glow that fades over a few px inward.
+// Glow: peak gain at the edge, and its exponential fade depth, px.
+const float RIM_GLOW       = 0.26;
+const float RIM_GLOW_DEPTH = 2.1;
+// Hairline: extra gain and width, px.
+const float RIM_HAIR       = 0.3;
+const float RIM_HAIR_W     = 1.0;
+// Angular falloff away from the light axis, as |normal.y|^pow: the glow is
+// tight around the top and bottom, the hairline reaches further round.
+const float RIM_GLOW_POW   = 8.0;
+const float RIM_HAIR_POW   = 2.5;
+// Dark hairline on the left and right edges, |normal.x|^pow, black.
+const float EDGE_DARK      = 0.35;
+const float EDGE_DARK_POW  = 4.0;
+// Body tint opacity (the user's ball gradient). Apple's glass has none, so
+// it stays faint; REFRACTION.toneOffset makes up the rest of the lift.
+const float BODY_ALPHA_DAY   = 0.05;
+const float BODY_ALPHA_NIGHT = 0.05;
+// Drop shadow under the shape. Apple's clear glass has none; this keeps a
+// trace of one for a lift off flat pages.
+const float SHADOW_ALPHA   = 0.04;
 
 // ── Pointer-glow knobs. Tunable. ────────────────────────────────────
 // Gaussian falloff radius, px: wide+faint on hover, tight+bright on press
@@ -139,26 +153,28 @@ void main() {
 
   // Soft shadow below the shape, only visible outside the body.
   float ds = fieldDist(p - vec2(0.0, 6.0));
-  float shadow = (1.0 - body) * smoothstep(8.0, -12.0, ds) * 0.32;
+  float shadow = (1.0 - body) * smoothstep(8.0, -12.0, ds) * SHADOW_ALPHA;
 
-  // Bimodal rim: a band hugging the edge, bright where it faces the
-  // light, half-bright on the opposite edge, faint everywhere else.
-  float band = pow(smoothstep(RIM_WIDTH, 0.0, -d), RIM_FALLOFF);
-  float dl = dot(g, RIM_LIGHT);
-  float rim = band * (RIM_MAIN * smoothstep(0.0, 1.0, dl)
-                    + RIM_COUNTER * smoothstep(0.0, 1.0, -dl)
-                    + RIM_AMBIENT);
+  // Rim: glow + hairline around the vertical light axis, and a dark
+  // hairline around the horizontal one. e is the depth inside, px.
+  float e = max(-d, 0.0);
+  float vert = abs(g.y);
+  float rim = RIM_GLOW * exp(-e / RIM_GLOW_DEPTH) * pow(vert, RIM_GLOW_POW)
+            + RIM_HAIR * smoothstep(RIM_HAIR_W, 0.0, e) * pow(vert, RIM_HAIR_POW);
+  float edgeDark = EDGE_DARK * smoothstep(RIM_HAIR_W, 0.0, e)
+                 * pow(abs(g.x), EDGE_DARK_POW);
 
   // Glass body tint from the user's ball gradient, kept translucent.
   float gc = clamp(0.5 + dot(p - u_ball.xy, u_grad) / (2.0 * u_ball.z), 0.0, 1.0);
   vec3 tint = mix(u_tintA, u_tintB, gc);
 
-  float bodyAlpha = mix(0.24, 0.15, u_night);
+  float bodyAlpha = mix(BODY_ALPHA_DAY, BODY_ALPHA_NIGHT, u_night);
   vec3 rimColor = mix(vec3(1.0), vec3(0.75, 0.82, 0.95), u_night);
-  float rimGain = mix(1.0, 0.72, u_night);
 
-  vec3 col = tint * bodyAlpha + rimColor * rim * rimGain;
-  float alpha = bodyAlpha + rim * rimGain;
+  // The rim adds light without covering the backdrop (alpha untouched);
+  // the dark hairline only covers it.
+  vec3 col = tint * bodyAlpha + rimColor * rim;
+  float alpha = clamp(bodyAlpha + edgeDark, 0.0, 1.0);
 
   // Pointer-tracking specular glow. Follows the cursor over the surface
   // (faint on hover, bright on press); the body multiply at output masks

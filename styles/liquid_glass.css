@@ -66,8 +66,11 @@
   inset: -60px; /* keep in sync with MARGIN in glass_effect.js */
   pointer-events: none;
   z-index: 0;
-  backdrop-filter: blur(2px) saturate(150%);
-  -webkit-backdrop-filter: blur(2px) saturate(150%);
+  /* Mirrors REFRACTION's frost and tone in glass_effect.ts: contrast then
+     brightness is the CSS spelling of out = in + toneOffset. */
+  backdrop-filter: blur(1px) saturate(80%) contrast(0.84) brightness(1.184);
+  -webkit-backdrop-filter: blur(1px) saturate(80%) contrast(0.84)
+    brightness(1.184);
 }
 
 /* Keep the tool buttons out of the glass: backdrop-filter captures

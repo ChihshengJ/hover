@@ -657,9 +657,8 @@ export class GlassEffect {
  * Displayed luminance (0..1) of the backdrop under a viewport point, or null
  * when nothing readable is there. The ball floats over two possible opaque
  * layers: a PDF page canvas (only where a page is) or, in the margins around
- * the page, the body wallpaper. Both are checked. Night mode CSS-inverts the
- * page canvases (but not the wallpaper), so canvas samples are flipped here to
- * match what's on screen.
+ * the page, the body wallpaper. Both are checked. Page canvases hold their
+ * night-mode colors already, so a canvas sample needs no conversion.
  * @param x @param {number} y viewport CSS px
  * @param night body.night-mode is active
  */
@@ -680,7 +679,12 @@ function sampleBackdropLuminance(x: number, y: number, night: boolean) {
         (x - rect.left) * (canvas.width / rect.width),
         (y - rect.top) * (canvas.height / rect.height),
       );
-      if (raw !== null) return night ? 1 - raw : raw;
+      // The grid is built from the pixels the canvas holds, and night mode is
+      // baked into those (viewer/night_tone.ts), so it reads true. Only right
+      // after a toggle can a canvas still hold the other tone, shown through
+      // viewer.css's stopgap filter; flipping approximates that.
+      const stale = (canvas.dataset.tone === "night") !== night;
+      if (raw !== null) return stale ? 1 - raw : raw;
     }
   }
 

@@ -304,10 +304,12 @@ already-rendered document.
    recently loaded pages, so a re-render on zoom doesn't re-parse the page.
 2. On macOS, darken the text in the raster (`applyTextGamma`, see
    `docs/text_rendering.md` §6).
-3. Wrap the result in `new ImageData(...)` and `ctx.putImageData()` onto the
+3. In night mode, convert the raster to night colors (`applyNightTone`, see
+   [Night mode](#night-mode) below).
+4. Wrap the result in `new ImageData(...)` and `ctx.putImageData()` onto the
    page's canvas at its origin, then reduce it to the luminance grid the
    liquid-glass ball samples (`buildLuminanceMap`).
-4. Rebuild the overlay layers: URL links, citation overlays, cross-ref overlays,
+5. Rebuild the overlay layers: URL links, citation overlays, cross-ref overlays,
    and the text layer (from `textIndex.getPageLines()`, cached as `_cachedSpans`
    and merely rescaled on zoom).
 
@@ -330,11 +332,11 @@ as `round(page.width * scale) × round(page.height * scale)`.
   `putImageData`. Resizing clears it, and on the `alpha: false` context a
   cleared canvas is opaque black; a render that failed or was superseded
   after an early resize left the page black. Where a canvas holds no pixels
-  at all, its CSS background (white, inverted with it in night mode) shows.
+  at all, its CSS background (white, or white paper's night color) shows.
 
 The smaller scale left a strip of the canvas uncovered. On the `alpha: false`
-context that strip is opaque black, and night mode's `invert(1)` filter turned
-it into a white seam along the left or bottom edge at some zoom levels.
+context that strip is opaque black, and night mode's `invert(1)` filter (CSS
+at the time) turned it into a white seam along the left or bottom edge at some zoom levels.
 
 ### Detail rendering
 
@@ -370,6 +372,30 @@ square of the zoom: a Letter page at devicePixelRatio 2 is 5.6 M px at scale
   stays sharp. Until then the newly revealed part shows the base.
 - `layoutPages` drops every region, as it was cut for the old layout; so does
   a page leaving the observer's range, or being released.
+
+### Night mode
+
+Night mode is baked into the pixels, not laid over them.
+`src/viewer/night_tone.ts` converts each raster before it is painted, base and
+detail alike, and the canvas records the tone it holds as `data-tone`. What a
+canvas holds is then what the screen shows, so whatever reads the pages (the
+glass ball's luminance grid, a copy of the backdrop) needs no conversion of
+its own. The pages were once inverted by a CSS filter instead, and every reader
+had to redo the filter to agree with the screen.
+
+The conversion is that filter, `invert(1) hue-rotate(75deg) brightness(1.1)
+contrast(0.9)`, computed as Chromium computes it (sRGB, clamped after each
+step); against Chromium's own output it is off by at most rounding. A gray
+takes one table read, and most of a page is gray.
+
+The conversion can't be undone exactly (the clamps lose range), so a toggle
+renders the pages again from PDFium. `watchTone` sees the class flip on body
+and the pane marks every rendered page for rendering, which the scheduler then
+does as for a zoom: the pages on screen at once, the rest as it reaches them.
+Until a canvas's new pixels land it keeps the old ones, and viewer.css bridges
+the beat with the filter (or its rough inverse) on a canvas whose `data-tone`
+is not the current mode's. A base render drops a detail region of the other
+tone, so a stale region never sits over a fresh base.
 
 Note there is no `FPDF_ANNOT` — **annotations are never baked into the rendered
 raster.** Hover's own are drawn as separate SVG/canvas layers

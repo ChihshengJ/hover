@@ -13,6 +13,7 @@ import type { CrossReference } from "../analysis/cross_reference_builder.js";
 import type { CitationTarget } from "../analysis/citation_builder.js";
 import { buildLuminanceMap, clearLuminanceMap } from "./page_luminance.js";
 import { TEXT_GAMMA_ENABLED, applyTextGamma } from "./text_gamma.js";
+import { applyNightTone, currentTone } from "./night_tone.js";
 import { rotateTransform } from "./page_layout.js";
 
 import type { Edges } from "./detail_region.js";
@@ -217,6 +218,7 @@ export class PageView {
       if (generation !== this.#renderGeneration) return;
 
       this.#applyTextGamma(pageData);
+      const tone = this.#applyTone(pageData);
 
       const imageData = new ImageData(
         pageData.data,
@@ -227,9 +229,16 @@ export class PageView {
       // Covers every pixel, so no clear; the overhang clips off the right or bottom.
       this.#ensureBackingStore();
       this.ctx.putImageData(imageData, 0, 0);
+      this.canvas.dataset.tone = tone;
       // Uncapped, the base is now as sharp as any region over it: the region
       // was only there to show the part in view before the rest was ready.
-      if (!this.capped) this.dropDetail();
+      // Nor is a region of the other tone kept over a base of this one.
+      if (
+        !this.capped ||
+        (this.detailRegion && this.#detail?.canvas.dataset.tone !== tone)
+      ) {
+        this.dropDetail();
+      }
 
       // Reduce the raster to a luminance grid while we still hold it in JS.
       // This is what keeps the liquid-glass ball from having to read pixels
@@ -329,6 +338,7 @@ export class PageView {
         width: page.size.width * scale,
         height: page.size.height * scale,
       });
+      const tone = this.#applyTone(pageData);
 
       if (!this.#detail) {
         const canvas = document.createElement("canvas");
@@ -353,6 +363,7 @@ export class PageView {
         0,
         0,
       );
+      canvas.dataset.tone = tone;
 
       // Device px to the page's CSS px: the base canvas's CSS box is the
       // full-resolution store at the layout's devicePixelRatio.
@@ -396,6 +407,17 @@ export class PageView {
   }
 
   /**
+   * Bake the current night-mode tone into a raster of this page, in place,
+   * and say which it was; the canvas it is painted on records it as
+   * `data-tone`. See night_tone.ts.
+   */
+  #applyTone(raster: { data: Uint8ClampedArray }) {
+    const tone = currentTone();
+    if (tone === "night") applyNightTone(raster.data);
+    return tone;
+  }
+
+  /**
    * Drop the detail region and hand back its pixels, and invalidate any in
    * flight — the layout it was cut for has changed, or the page has gone.
    */
@@ -407,6 +429,7 @@ export class PageView {
     canvas.hidden = true;
     canvas.width = 0;
     canvas.height = 0;
+    delete canvas.dataset.tone;
   }
 
   // ============================================
@@ -683,6 +706,7 @@ export class PageView {
     // allocates it again on the next render.
     this.canvas.width = 0;
     this.canvas.height = 0;
+    delete this.canvas.dataset.tone;
     this._delegatedListenersAttached = false;
     this.#overlayWidth = null;
 

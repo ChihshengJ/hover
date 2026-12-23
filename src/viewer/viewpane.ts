@@ -9,6 +9,7 @@ import { CurrentPageTracker } from "./current_page.js";
 import { ZoomController } from "./zoom_controller.js";
 import { computePageLayout, isQuarterTurn } from "./page_layout.js";
 import { watchDevicePixelRatio } from "./device_pixel_ratio.js";
+import { watchTone } from "./night_tone.js";
 import { AnnotationManager } from "../ui/annotation/annotation_manager.js";
 import { DocEvent, ANNOTATION_EVENTS } from "../model/doc_events.js";
 
@@ -80,6 +81,7 @@ export class ViewerPane {
   /** devicePixelRatio the last `layoutPages` sized the backing stores for. */
   #layoutDpr = 0;
   #unwatchDpr: (() => void) | null = null;
+  #unwatchTone: (() => void) | null = null;
 
   constructor(
     documentModel: PDFDocumentModel,
@@ -175,6 +177,7 @@ export class ViewerPane {
         this.refreshAllPages();
       }
     });
+    this.#unwatchTone = watchTone(() => this.#retone());
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.renderScheduler.observe();
     this.currentPageTracker.observe();
@@ -388,6 +391,22 @@ export class ViewerPane {
     }
   }
 
+  /**
+   * Night mode flipped: render again every page holding pixels, as they were
+   * baked for the other tone (see night_tone.ts). Each keeps its pixels until
+   * then, under viewer.css's stopgap filter; the pages on screen render now,
+   * the rest as the scheduler reaches them. Unlike a relayout, nothing is
+   * released and no detail region is dropped: the layout is unchanged.
+   */
+  #retone() {
+    for (const page of this.pages) {
+      if (page.canvas.dataset.rendered === "true") {
+        page.canvas.dataset.rendered = "false";
+      }
+    }
+    this.renderScheduler.renderVisible();
+  }
+
   refreshAllPages() {
     this.layoutPages(this.scale);
     this.renderScheduler.renderVisible();
@@ -521,6 +540,8 @@ export class ViewerPane {
     this.document.unsubscribe(this);
     this.#unwatchDpr?.();
     this.#unwatchDpr = null;
+    this.#unwatchTone?.();
+    this.#unwatchTone = null;
     this.renderScheduler.destroy();
     this.currentPageTracker.destroy();
     this.zoomController.destroy();

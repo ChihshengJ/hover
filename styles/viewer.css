@@ -372,12 +372,29 @@ body.ui-dragging * {
 }
 
 /* White shows wherever a page has no pixels yet — never rendered, or
-   released — so it reads as a blank page, not a hole.
-   Night mode's filter on the canvas inverts it with the page, to match. */
+   released — so it reads as a blank page, not a hole. Night mode paints it
+   the color white paper bakes to (NIGHT_PAPER in night_tone.ts). */
 .page-wrapper canvas {
   position: relative;
   z-index: 0;
   background: white;
+}
+
+.night-mode .page-wrapper canvas {
+  background: #0d0d0d;
+}
+
+/* Night mode is baked into the page pixels as they render (night_tone.ts),
+   and the canvas records which tone it holds in data-tone. Right after a
+   toggle, a canvas still holds the other tone until its re-render lands; these
+   bridge that beat. The first is the conversion itself, the second its rough
+   inverse (the clamps make an exact one impossible). */
+.night-mode .page-wrapper canvas[data-tone="day"] {
+  filter: invert(1) hue-rotate(75deg) brightness(1.1) contrast(0.9);
+}
+
+body:not(.night-mode) .page-wrapper canvas[data-tone="night"] {
+  filter: contrast(1.1111) brightness(0.9091) hue-rotate(-75deg) invert(1);
 }
 
 /* The full-resolution region over a zoomed page's capped canvas
@@ -575,10 +592,6 @@ body.ui-dragging * {
 /* ===========================================
    Night Mode Overrides
    =========================================== */
-
-.night-mode .page-wrapper canvas {
-  filter: invert(1) hue-rotate(75deg) brightness(1.1) contrast(0.9);
-}
 
 .night-mode .page-wrapper {
   box-shadow: 0px 0px 10px 2px rgba(0, 0, 0, 0.5);

@@ -73,7 +73,7 @@ Before, the visible outline came from a clip-path buionstruction (Bézier arcs a
 
 At rest, nothing runs — one cached canvas frame, one cached map. When you drag or click, the physics wake a requestAnimationFrame loop, and each frame does three writes: push new uniforms to the shader (the GPU repaints instantly), repaint the displacement map from the moved SDF (~3–4ms, at reduced resolution during motion), and swap it into the feImage. When the spring settles, one final frame re-paints the map at double resolution for a crisp resting ball, and the loop stops.
 
-One asterisk: SVG filters as backdrop-filter only render in Chromium — Safari and Firefox parse the CSS and silently paint nothing. So the whole refraction path is gated behind a Chromium check, and other browsers keep the previous look: plain blur clipped by the Bézier outline, with the shader still providing tint, rim, and shadow.
+One asterisk: SVG filters as backdrop-filter only render in Chromium — Safari and Firefox parse the CSS and silently paint nothing. So this refraction path is gated behind a Chromium check, and other browsers bend the rim another way: see "Safari and Firefox" below.
 
 Your mental model in one paragraph
 
@@ -91,3 +91,20 @@ What Apple's clear glass does:
 - **Shadow.** None on `.clear`; a barely visible one on `.regular`.
 
 `.regular` is the same lens under a much heavier white veil (out ≈ 0.48·in + 0.52), with the refraction mostly washed out.
+
+## Safari and Firefox: refracting a copy
+
+Safari and Firefox take only CSS filter functions as a backdrop-filter. Those can blur and tone the page behind the ball, but none of them moves a pixel, so there is no way to bend the rim through the backdrop. What gets around the "nothing can see the page" rule is that in the viewer, almost everything behind the ball is our own: the PDF pixels live in page canvases we render (with night mode baked into them), and around them is the body background. Code can read those.
+
+So on those engines the glass is split differently:
+
+- **The middle** stays live. `.glass-backdrop` carries the plain frost, `blur(1px) saturate(80%) contrast(0.84) brightness(1.184)`, written inline from `FROST` in glass_effect.ts and clipped to the goo outline, as before.
+- **The bent band** is drawn by the WebGL pass. `BackdropCapture` (backdrop_capture.ts) repaints the 200 px box behind the ball into a small 2D canvas: the root and body backgrounds (image wallpaper, gradient or flat colour), each in-range page's drop shadow and paper colour, its base canvas and its zoom detail canvas, rotated as the page is and clipped to the pane's scroll area. The shader reads that copy along the same bezel LUT as the Chromium map. It uses the same normal and depth from the field, then applies the backdrop layer's own blur, saturate, contrast and brightness, in sRGB with a clamp after each step, as browsers compute CSS filters. Where the band runs out (from 17 px deep, where the shift is about 1 px, to 26 px, where it is 0) it fades into the live frost underneath, and the two agree there.
+
+Things to know about it:
+
+- **What it leaves out.** Only what the copy repeats gets bent: the DOM layers over a page (highlights, search hits, the text selection, drawings in progress) show unbent in the middle and are missing from the band.
+- **When it is refreshed.** The copy is redrawn on scroll, wheel, touch and resize events (through three trailing frames, so a pinch transform set later in the same frame is picked up), whenever a page renders (renders set `data-tone`, which a MutationObserver watches), on night-mode and wallpaper changes, and on any animation frame in which the ball moved. A frame with nothing new behind the ball reuses the last copy.
+- **Lag.** Safari and Firefox scroll on the compositor, and the copy follows the main thread's scroll position. During a fast scroll the band can trail the page by a frame; the live middle never does.
+- **Cost.** The copy is a few `drawImage` calls into a 400×400 canvas at 2× plus one texture upload: about 0.4 ms in Chrome and 2 ms in headless Firefox, which draws canvases in software.
+- **Checking it against Chromium.** `localStorage.hover_glass_capture = "1"` and a reload puts Chromium on this path too, so the two can be diffed on the same page. Over the same backdrops the band differs from the SVG filter's by 2–4 levels on average, most of it sharpness: the SVG path blurs again after its nearest-neighbour displacement, and this one doesn't need to. Firefox's band matches Chrome's on this path pixel for pixel.

@@ -11,10 +11,12 @@
  *                   clear glassEffect (see REFRACTION in glass_effect.ts).
  *
  * There is deliberately no dome/specular lighting: the depth cue comes
- * from the backdrop layer (frost everywhere; live rim refraction on
- * Chromium — see refraction_map.js), so this pass only supplies tint,
- * the bright glass edge and the shadow. It needs no backdrop texture —
- * a content-script canvas cannot read the page behind it anyway.
+ * from the refracted rim. On Chromium the backdrop layer bends the live
+ * page itself (refraction_map.ts), and this pass only supplies tint, the
+ * bright glass edge and the shadow. Elsewhere (u_refract = 1) it also
+ * draws the bent rim, from a copy of the page behind the ball
+ * (backdrop_capture.ts), under the rest: the same bezel LUT, frost and
+ * tone, so the band meets the backdrop layer's plain frost without a seam.
  * Output is premultiplied alpha.
  */
 
@@ -40,6 +42,13 @@ uniform vec3  u_tintB;
 uniform vec2  u_grad;   // unit direction of the tint gradient, y-down
 uniform float u_night;  // 0 = day, 1 = night
 uniform vec3  u_glow;   // pointer glow: center x, y (CSS px), intensity 0..1
+
+// Rim refraction from a captured backdrop (Safari/Firefox; 0 on Chromium).
+uniform float     u_refract;
+uniform sampler2D u_backdrop; // the page behind the layer box, same box as this canvas
+uniform sampler2D u_lut;      // bezel displacement, px, over depth 0..u_bezel.x
+uniform vec3      u_bezel;    // band width px, LUT length, depth where the band fades in, px
+uniform vec3      u_frost;    // saturate, contrast, brightness — the backdrop layer's CSS stack
 
 // ── Edge-rim knobs. Tunable. ────────────────────────────────────────
 // Measured on Apple's clear glass: the highlight is added to the backdrop
@@ -126,6 +135,39 @@ float fieldDist(vec2 p) {
   return fg.z / max(length(fg.xy), 1e-4);
 }
 
+/**
+ * The captured backdrop at q (CSS px), through the backdrop layer's
+ * blur(1px): a 5×5 Gaussian, sigma 1px, at whole-px taps. textureLod
+ * because the callers branch per pixel, where implicit derivatives are
+ * undefined.
+ */
+vec3 backdropBlurred(vec2 q) {
+  const float W[5] = float[5](0.05449, 0.24420, 0.40262, 0.24420, 0.05449);
+  vec3 acc = vec3(0.0);
+  for (int j = -2; j <= 2; j++) {
+    for (int i = -2; i <= 2; i++) {
+      vec2 uv = (q + vec2(float(i), float(j))) / u_size;
+      acc += W[i + 2] * W[j + 2] * textureLod(u_backdrop, uv, 0.0).rgb;
+    }
+  }
+  return acc;
+}
+
+/**
+ * saturate() then contrast() then brightness(), as CSS filters compute them:
+ * in sRGB, clamped after each step (measured on Chromium and Gecko).
+ */
+vec3 frost(vec3 c) {
+  float s = u_frost.x;
+  c = clamp(vec3(
+    dot(c, vec3(0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s)),
+    dot(c, vec3(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s)),
+    dot(c, vec3(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))
+  ), 0.0, 1.0);
+  c = clamp((c - 0.5) * u_frost.y + 0.5, 0.0, 1.0);
+  return clamp(c * u_frost.z, 0.0, 1.0);
+}
+
 void main() {
   // DOM-matched coordinates: CSS px, origin top-left, y-down.
   vec2 p = vec2(gl_FragCoord.x, u_size.y * u_dpr - gl_FragCoord.y) / u_dpr;
@@ -187,6 +229,23 @@ void main() {
   alpha = clamp(alpha + glow * GLOW_ALPHA, 0.0, 1.0);
 
   // Premultiplied output; the shadow is pure black so it only adds alpha.
-  outColor = vec4(col * body, alpha * body + shadow);
+  vec4 glass = vec4(col * body, alpha * body + shadow);
+
+  // The bent rim, under everything above. Same mapping as the Chromium
+  // displacement map (refraction_map.ts computeDisplacementField): depth e
+  // into the band picks a displacement off the LUT, and the page is read
+  // that far inward along the normal. Deeper in, the displacement has
+  // fallen under a px, and the band fades out to let the backdrop layer's
+  // live frost show: the two agree there, up to the copy's lag behind an
+  // async scroll.
+  if (u_refract > 0.5 && body > 0.0 && e < u_bezel.x) {
+    float n = u_bezel.y;
+    float t = (e / u_bezel.x) * (n - 1.0);
+    float disp = textureLod(u_lut, vec2((t + 0.5) / n, 0.5), 0.0).r;
+    vec3 bent = frost(backdropBlurred(p - g * disp));
+    float a = smoothstep(u_bezel.x, u_bezel.z, e) * body;
+    glass += (1.0 - glass.a) * vec4(bent * a, a);
+  }
+  outColor = glass;
 }
 `;

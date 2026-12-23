@@ -5,12 +5,28 @@
  * premultiplied alpha and low-power preference; antialiasing is done in
  * the shader (fwidth), not by the context. Survives context loss by
  * rebuilding GL state and asking the owner to re-render.
+ *
+ * With setRefraction() it also draws the bent rim, from a backdrop the owner
+ * uploads each time it changes (uploadBackdrop; Safari/Firefox only).
  */
 
 import { VERT_SRC, FRAG_SRC } from "./glass_shaders.js";
 
 import type { GlowState } from "./glow_state.js";
 import type { GooState } from "./goo_state.js";
+
+/** What the rim refraction needs besides the backdrop itself. */
+export interface RefractionParams {
+  /** Bezel displacement, px, from buildBezelLUT(). */
+  lut: Float64Array;
+  /** Band width, px: the LUT spans depth 0..bezelWidth. */
+  bezelWidth: number;
+  /** Depth, px, where the band starts fading out into the plain frost. */
+  fadeFrom: number;
+  /** saturate, contrast, brightness — the backdrop layer's CSS filter. */
+  frost: [number, number, number];
+}
+
 export class GlassRenderer {
   canvas: HTMLCanvasElement;
   onNeedsRender: () => void;
@@ -23,6 +39,11 @@ export class GlassRenderer {
   cssW: number;
   cssH: number;
   dpr: number;
+  refraction: RefractionParams | null = null;
+  #backdropTex: WebGLTexture | null = null;
+  #lutTex: WebGLTexture | null = null;
+  /** Whether the backdrop texture holds an upload since the last context setup. */
+  #hasBackdrop = false;
 
   /**
    * @param onNeedsRender Called after a restored context so the owner can push a fresh frame.
@@ -105,6 +126,11 @@ export class GlassRenderer {
       "u_grad",
       "u_night",
       "u_glow",
+      "u_refract",
+      "u_backdrop",
+      "u_lut",
+      "u_bezel",
+      "u_frost",
     ]) {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
     }
@@ -124,6 +150,75 @@ export class GlassRenderer {
     // Premultiplied-alpha over.
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
+
+    gl.useProgram(this.program);
+    gl.uniform1i(this.uniforms.u_backdrop, 0);
+    gl.uniform1i(this.uniforms.u_lut, 1);
+    this.#backdropTex = null;
+    this.#lutTex = null;
+    this.#hasBackdrop = false;
+    if (this.refraction) this.#setupRefraction();
+  }
+
+  /**
+   * Turn on the rim refraction (see glass_shaders.ts). The backdrop arrives
+   * separately, through uploadBackdrop(); until it does, nothing is bent.
+   */
+  setRefraction(params: RefractionParams) {
+    this.refraction = params;
+    if (this.gl) this.#setupRefraction();
+  }
+
+  #setupRefraction() {
+    const gl = this.gl;
+    const { lut } = this.refraction;
+
+    const linear = (tex: WebGLTexture) => {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    };
+
+    // The LUT as one row of half floats, which WebGL2 filters linearly:
+    // texel i holds lut[i], so linear filtering is refraction_map.ts's
+    // sampleLut().
+    gl.activeTexture(gl.TEXTURE1);
+    this.#lutTex = gl.createTexture();
+    linear(this.#lutTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.R16F,
+      lut.length,
+      1,
+      0,
+      gl.RED,
+      gl.FLOAT,
+      Float32Array.from(lut),
+    );
+
+    gl.activeTexture(gl.TEXTURE0);
+    this.#backdropTex = gl.createTexture();
+    linear(this.#backdropTex);
+    this.#hasBackdrop = false;
+  }
+
+  /**
+   * Replace the backdrop the rim refracts. `source` covers this canvas's box
+   * exactly, top row first.
+   */
+  uploadBackdrop(source: TexImageSource) {
+    const gl = this.gl;
+    if (!gl || this.lost || !this.#backdropTex) return;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.#backdropTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    this.#hasBackdrop = true;
   }
 
   resize(cssW: number, cssH: number, dpr: number) {
@@ -163,6 +258,16 @@ export class GlassRenderer {
       gl.uniform3f(u.u_glow, glow.x, glow.y, glow.intensity);
     } else {
       gl.uniform3f(u.u_glow, s.ballX, s.ballY, 0);
+    }
+    const refr = this.refraction;
+    gl.uniform1f(u.u_refract, refr && this.#hasBackdrop ? 1 : 0);
+    if (refr) {
+      gl.uniform3f(u.u_bezel, refr.bezelWidth, refr.lut.length, refr.fadeFrom);
+      gl.uniform3fv(u.u_frost, refr.frost);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.#lutTex);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.#backdropTex);
     }
 
     gl.clear(gl.COLOR_BUFFER_BIT);

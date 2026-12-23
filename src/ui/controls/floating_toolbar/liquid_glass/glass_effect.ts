@@ -6,14 +6,17 @@
  * Two layers are inserted into the goo container when enabled:
  *   1. `.glass-backdrop` — a div carrying the native backdrop-filter blur.
  *      This is what makes the glass "see" the live page behind it (PDF
- *      canvases, night mode inversion and all) without any texture capture.
+ *      canvases, night mode and all) without any texture capture.
  *      On Chromium the frost is routed through an SVG feDisplacementMap
  *      filter that adds physically-derived refraction and masks itself to
  *      the smooth-min field (see refraction_map.js); elsewhere it is
  *      clipped per frame to the analytic Bézier metaball outline.
  *   2. `.glass-canvas`  — the WebGL2 pass drawing silhouette tint, the lit
  *      edge rim and drop shadow from the same two-circle field (see
- *      glass_shaders.js).
+ *      glass_shaders.js). Where the backdrop can't refract (Safari,
+ *      Firefox), it also draws the bent rim over the frost, from a copy of
+ *      the page behind the ball (backdrop_capture.ts), refreshed whenever
+ *      the page or the ball moves.
  *
  * Rendering is on-demand: a rAF loop runs only while the goo physics are
  * unsettled (drag, spring return, click impulse); idle cost is one cached
@@ -35,6 +38,11 @@ import {
   supportsSvgBackdropFilter,
 } from "./refraction_map.js";
 import type { BezelLUTOptions } from "./refraction_map.js";
+import {
+  BackdropCapture,
+  onWallpaperReady,
+  wallpaperImage,
+} from "./backdrop_capture.js";
 import { sampleLuminance } from "../../../../viewer/page_luminance.js";
 
 /** Goo container CSS size, px (see .goo-container). */
@@ -101,6 +109,37 @@ const REFRACTION: BezelLUTOptions & {
 };
 const REFRACTION_FILTER_ID = "hover-glass-refraction";
 
+/**
+ * The backdrop layer's plain frost where it can't refract (Safari, Firefox),
+ * written onto it inline, and the same numbers the shader tones the bent rim
+ * with, so the two meet without a seam. Same flat-field fit as REFRACTION's
+ * tone: contrast then brightness is the CSS spelling of out = in + offset.
+ */
+const FROST = { blur: 1, saturate: 0.8, contrast: 0.84, brightness: 1.184 };
+/**
+ * Depth, px, where the captured rim starts fading into the plain frost:
+ * the displacement is about 1px there and gone by the band's inner end.
+ */
+const CAPTURE_FADE_FROM = 17;
+/**
+ * Frames the backdrop is re-captured after the last scroll, wheel or touch
+ * event. A pinch moves the pages by a transform set in its own frame
+ * callback, which may run after this one; the trailing frames pick it up.
+ */
+const CAPTURE_TRAIL_FRAMES = 3;
+
+/**
+ * Force the captured-backdrop rim on Chromium, to compare it against the SVG
+ * filter there: `localStorage.hover_glass_capture = "1"`, then reload.
+ */
+function captureForced(): boolean {
+  try {
+    return localStorage.getItem("hover_glass_capture") === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** The SVG displacement filter's live handles, once mounted. */
 interface RefractionState {
   lut: Float64Array;
@@ -140,6 +179,17 @@ export class GlassEffect {
   renderer: GlassRenderer | null;
   refractionSvg: SVGSVGElement | null;
   refraction: RefractionState | null;
+  /** The page copy the bent rim reads, where the backdrop can't refract. */
+  capture: BackdropCapture | null = null;
+  /** Something behind the ball changed since the last capture. */
+  #captureDirty = true;
+  /** Layer box and dpr of the last capture. */
+  #captureSig = "";
+  #captureFrames = 0;
+  #captureRaf: number | null = null;
+  _onCaptureTrigger: () => void;
+  /** Page renders (they set data-tone) change the pixels behind the ball. */
+  _toneObserver: MutationObserver;
   rafId: number | null;
   lastT: number;
   lastClip: string;
@@ -249,8 +299,15 @@ export class GlassEffect {
       if (bg === this._lastBg) return;
       this._lastBg = bg;
       this.refreshTextColor();
+      this.#kickCapture();
     });
-    this._unsubWallpaperReady = onWallpaperReady(() => this.refreshTextColor());
+    this._unsubWallpaperReady = onWallpaperReady(() => {
+      this.refreshTextColor();
+      this.#kickCapture();
+    });
+
+    this._onCaptureTrigger = () => this.#kickCapture();
+    this._toneObserver = new MutationObserver(() => this.#kickCapture());
   }
 
   // ╍╍╍ Lifecycle ╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍
@@ -323,7 +380,10 @@ export class GlassEffect {
     this.gooContainer.prepend(this.canvas);
     this.gooContainer.prepend(this.backdrop);
 
-    this.renderer = new GlassRenderer(this.canvas, () => this.#renderFrame());
+    this.renderer = new GlassRenderer(this.canvas, () => {
+      this.#captureDirty = true; // the restored context lost the backdrop
+      this.#renderFrame();
+    });
     if (!this.renderer.init()) {
       console.warn("[hover] WebGL2 unavailable — liquid glass disabled");
       this.#unmount();
@@ -331,7 +391,11 @@ export class GlassEffect {
     }
     const size = CONTAINER_SIZE + MARGIN * 2;
     this.renderer.resize(size, size, window.devicePixelRatio || 1);
-    this.#mountRefraction(size);
+    if (supportsSvgBackdropFilter() && !captureForced()) {
+      this.#mountRefraction(size);
+    } else {
+      this.#mountCapture();
+    }
 
     this.ball?.addEventListener("pointermove", this._onHoverMove);
     this.ball?.addEventListener("pointerenter", this._onHoverEnter);
@@ -351,8 +415,6 @@ export class GlassEffect {
    * the goo. The LUT never changes, so neither does the filter's scale.
    */
   #mountRefraction(size: number) {
-    if (!supportsSvgBackdropFilter()) return;
-
     const { lut, maxDisp } = buildBezelLUT(REFRACTION);
     if (!(maxDisp > 0)) return;
 
@@ -403,6 +465,103 @@ export class GlassEffect {
   }
 
   /**
+   * Rim refraction where the backdrop filter can only frost (Safari,
+   * Firefox): the WebGL pass bends a copy of the page behind the ball
+   * (backdrop_capture.ts) along the same bezel, and the backdrop layer keeps
+   * the live frost for the middle. The copy is refreshed on whatever can
+   * move the page under a resting ball — scrolling, wheel and touch
+   * gestures, resizes, page renders — and by every animation frame in which
+   * the ball itself moved.
+   */
+  #mountCapture() {
+    const { lut, maxDisp } = buildBezelLUT(REFRACTION);
+    if (!(maxDisp > 0)) return;
+    this.renderer.setRefraction({
+      lut,
+      bezelWidth: REFRACTION.bezelWidth,
+      fadeFrom: CAPTURE_FADE_FROM,
+      frost: [FROST.saturate, FROST.contrast, FROST.brightness],
+    });
+    this.capture = new BackdropCapture();
+    this.#captureDirty = true;
+
+    const filter =
+      `blur(${FROST.blur}px) saturate(${FROST.saturate * 100}%) ` +
+      `contrast(${FROST.contrast}) brightness(${FROST.brightness})`;
+    this.backdrop.style.setProperty("backdrop-filter", filter);
+    this.backdrop.style.setProperty("-webkit-backdrop-filter", filter);
+
+    const opts = { capture: true, passive: true };
+    window.addEventListener("scroll", this._onCaptureTrigger, opts);
+    window.addEventListener("wheel", this._onCaptureTrigger, opts);
+    window.addEventListener("touchmove", this._onCaptureTrigger, opts);
+    window.addEventListener("resize", this._onCaptureTrigger, opts);
+    this._toneObserver.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-tone"],
+    });
+    this.wrapper.dataset.glassRefract = "capture";
+  }
+
+  /**
+   * Something behind the ball may have changed: re-capture on the next
+   * frames. While the goo animates, its own loop renders them.
+   */
+  #kickCapture() {
+    if (!this.capture) return;
+    this.#captureDirty = true;
+    this.#captureFrames = CAPTURE_TRAIL_FRAMES;
+    if (this.#captureRaf !== null) return;
+    const tick = () => {
+      this.#captureRaf = null;
+      if (!this.capture) return;
+      this.#captureDirty = true;
+      if (this.rafId === null) this.#renderFrame();
+      if (--this.#captureFrames > 0) {
+        this.#captureRaf = requestAnimationFrame(tick);
+      }
+    };
+    this.#captureRaf = requestAnimationFrame(tick);
+  }
+
+  /** Re-capture the backdrop when it changed or the ball moved over it. */
+  #updateCapture() {
+    const rect = this.gooContainer.getBoundingClientRect();
+    if (!rect.width) return;
+    const k = rect.width / CONTAINER_SIZE;
+    const box = {
+      left: rect.left - MARGIN * k,
+      top: rect.top - MARGIN * k,
+      size: (CONTAINER_SIZE + MARGIN * 2) * k,
+    };
+    // Off screen (auto-hidden): nothing to see, so nothing to copy.
+    if (
+      box.left >= innerWidth ||
+      box.top >= innerHeight ||
+      box.left + box.size <= 0 ||
+      box.top + box.size <= 0
+    ) {
+      return;
+    }
+    const dpr = this.renderer.dpr;
+    const sig = `${box.left},${box.top},${box.size},${dpr}`;
+    if (!this.#captureDirty && sig === this.#captureSig) return;
+    this.#captureDirty = false;
+    this.#captureSig = sig;
+    this.capture.capture(box, dpr);
+    try {
+      this.renderer.uploadBackdrop(this.capture.canvas);
+    } catch (err) {
+      // A cross-origin wallpaper without CORS taints the copy for good.
+      // Start over without images: the rim then bends the page alone.
+      console.warn("[hover] glass backdrop unreadable, dropping images", err);
+      this.capture = new BackdropCapture({ images: false });
+      this.#captureDirty = true;
+    }
+  }
+
+  /**
    * Re-splat the LUT over the current goo shape when it changed. Runs at
    * 1× map resolution while the rAF loop is live (the encode cost is paid
    * per animation frame) and 2× for the crisp resting frame.
@@ -432,6 +591,16 @@ export class GlassEffect {
 
   #unmount() {
     this.#stopLoop();
+    if (this.#captureRaf !== null) cancelAnimationFrame(this.#captureRaf);
+    this.#captureRaf = null;
+    this.capture = null;
+    this.#captureSig = "";
+    const opts = { capture: true };
+    window.removeEventListener("scroll", this._onCaptureTrigger, opts);
+    window.removeEventListener("wheel", this._onCaptureTrigger, opts);
+    window.removeEventListener("touchmove", this._onCaptureTrigger, opts);
+    window.removeEventListener("resize", this._onCaptureTrigger, opts);
+    this._toneObserver.disconnect();
     this.ball?.removeEventListener("pointermove", this._onHoverMove);
     this.ball?.removeEventListener("pointerenter", this._onHoverEnter);
     this.ball?.removeEventListener("pointerleave", this._onHoverLeave);
@@ -563,6 +732,7 @@ export class GlassEffect {
   #renderFrame() {
     if (!this.renderer) return;
     const s = this.state.sample();
+    if (this.capture) this.#updateCapture();
     this.renderer.render(s, this.style, this.glow.sample());
     this.#updateTextColor(false);
 
@@ -612,6 +782,8 @@ export class GlassEffect {
         night: night ? 1 : 0,
       };
     }
+    // A night-mode flip swaps the body background and the pages' paper.
+    this.#captureDirty = true;
     this.#renderFrame();
     // Night-mode flip inverts the page canvases; force a fresh read so the
     // digits recolor even if the ball hasn't moved.
@@ -721,28 +893,9 @@ function sampleBackdropLuminance(x: number, y: number, night: boolean) {
   return sampleWallpaperLuminance(x, y);
 }
 
-// Wallpaper image cache: the loaded <img> plus a scratch canvas to read it.
-// Keyed by the resolved url so a wallpaper change reloads on the next sample.
-let _wpUrl: string | null = null;
-let _wpImg: HTMLImageElement | null = null;
-let _wpReady = false;
+// Scratch canvas the wallpaper is read through (the image itself is cached by
+// backdrop_capture.ts, which also paints it under the captured rim).
 let _wpScratch: HTMLCanvasElement | null = null;
-// Notified when a wallpaper image finishes decoding, so a resting ball can
-// recolor once the pixels are actually readable (the sample that triggered the
-// load returned null and used the fallback).
-const _wpReadyListeners = new Set<() => void>();
-
-/**
- * Subscribe to wallpaper-decode-complete.
- *
- * @returns unsubscribe
- */
-export function onWallpaperReady(fn: () => void): () => void {
-  _wpReadyListeners.add(fn);
-  return () => {
-    _wpReadyListeners.delete(fn);
-  };
-}
 
 /**
  * Displayed luminance (0..1) of the body wallpaper under a viewport point, or
@@ -757,27 +910,16 @@ function sampleWallpaperLuminance(x: number, y: number) {
   const bg = getComputedStyle(document.body).backgroundImage;
   const m = bg && bg.match(/url\((?:"|')?(.*?)(?:"|')?\)/);
   if (!m) return null; // gradient default / no image (also night-mode hidden)
-  const url = m[1];
-
-  if (url !== _wpUrl) {
-    _wpUrl = url;
-    _wpReady = false;
-    _wpImg = new Image();
-    _wpImg.crossOrigin = "anonymous"; // blob:/extension urls are same-origin
-    _wpImg.onload = () => {
-      _wpReady = true;
-      _wpReadyListeners.forEach((fn) => fn());
-    };
-    _wpImg.src = url;
-    return null; // not decoded yet — caller uses its fallback this frame
-  }
-  if (!_wpReady || !_wpImg.naturalWidth) return null;
+  // Null while it decodes — the caller uses its fallback this frame, and
+  // onWallpaperReady asks again.
+  const img = wallpaperImage(m[1]);
+  if (!img) return null;
 
   // cover: scale so the image fills the viewport, centered.
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const nw = _wpImg.naturalWidth;
-  const nh = _wpImg.naturalHeight;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
   const scale = Math.max(vw / nw, vh / nh);
   const ix = (x - (vw - nw * scale) / 2) / scale;
   const iy = (y - (vh - nh * scale) / 2) / scale;
@@ -791,7 +933,7 @@ function sampleWallpaperLuminance(x: number, y: number) {
   _wpScratch.height = S;
   try {
     const ctx = _wpScratch.getContext("2d", { willReadFrequently: true })!;
-    ctx.drawImage(_wpImg!, sx, sy, S, S, 0, 0, S, S);
+    ctx.drawImage(img, sx, sy, S, S, 0, 0, S, S);
     return averageLuminance(ctx.getImageData(0, 0, S, S).data);
   } catch {
     return null; // tainted (cross-origin without CORS)

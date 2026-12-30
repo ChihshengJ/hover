@@ -24,6 +24,11 @@ export interface RefractionParams {
   bezelWidth: number;
   /** saturate, contrast, brightness — the frost the shader applies. */
   frost: [number, number, number];
+  /**
+   * Dispersion: red is displaced by (1 - dispersion) of the LUT, blue by
+   * (1 + dispersion), green by exactly it. 0 turns it off.
+   */
+  dispersion: number;
 }
 
 export class GlassRenderer {
@@ -39,6 +44,8 @@ export class GlassRenderer {
   cssH: number;
   dpr: number;
   refraction: RefractionParams | null = null;
+  /** Frost sigma for the captured backdrop, CSS px; see setFrost(). */
+  frost = 1;
   #backdropTex: WebGLTexture | null = null;
   #lutTex: WebGLTexture | null = null;
   /** Whether the backdrop texture holds an upload since the last context setup. */
@@ -130,6 +137,8 @@ export class GlassRenderer {
       "u_lut",
       "u_bezel",
       "u_frost",
+      "u_disperse",
+      "u_blur",
     ]) {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
     }
@@ -203,7 +212,18 @@ export class GlassRenderer {
     gl.activeTexture(gl.TEXTURE0);
     this.#backdropTex = gl.createTexture();
     linear(this.#backdropTex);
+    // Mipmapped, so a wide frost reads prefiltered texels (backdropBlurred).
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
     this.#hasBackdrop = false;
+  }
+
+  /** Blur of the captured backdrop, CSS px (Gaussian sigma); 0 is none. */
+  setFrost(sigma: number) {
+    this.frost = Math.max(0, sigma);
   }
 
   /**
@@ -218,6 +238,7 @@ export class GlassRenderer {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.generateMipmap(gl.TEXTURE_2D);
     this.#hasBackdrop = true;
   }
 
@@ -264,6 +285,8 @@ export class GlassRenderer {
     if (refr) {
       gl.uniform2f(u.u_bezel, refr.bezelWidth, refr.lut.length);
       gl.uniform3fv(u.u_frost, refr.frost);
+      gl.uniform1f(u.u_disperse, refr.dispersion);
+      gl.uniform1f(u.u_blur, this.frost);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.#lutTex);
       gl.activeTexture(gl.TEXTURE0);

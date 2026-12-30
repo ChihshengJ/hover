@@ -27,7 +27,7 @@
  * original implementation (CSS switches on wrapper[data-glass]).
  */
 
-import { Config } from "../../../settings/config.js";
+import { Config, GLASS_FROST_RANGE } from "../../../settings/config.js";
 import { GooState } from "./goo_state.js";
 import { GlowState } from "./glow_state.js";
 import { GlassRenderer } from "./glass_renderer.js";
@@ -86,6 +86,7 @@ const REFRACTION: BezelLUTOptions & {
   frostSaturate: number;
   toneSlope: number;
   toneOffset: number;
+  dispersion: number;
 } = {
   // Height cross-section: "circle" | "squircle" | "concave". "squircle"
   // stays steep at the rim and flattens inside, which is the Apple shape.
@@ -97,25 +98,59 @@ const REFRACTION: BezelLUTOptions & {
   bezelHeight: 30, // surface rise across the band — steeper = stronger bend
   thickness: 10, // flat glass depth under the dome — amplifies the bend
   refractiveIndex: 2, // 1.5 ≈ glass, 1.33 ≈ water; higher = stronger
-  // Baked into the SVG filter; mirror the CSS fallback in liquid_glass.css
-  // when changing these. Apple's clear glass blurs lightly, slightly
-  // desaturates, and lifts the backdrop: out = in * slope + offset (sRGB).
-  // The offset is a little under Apple's 0.127 because the canvas tint
-  // above it adds the rest.
-  frostBlur: 0.8, // before the displacement
+  // Baked into the SVG filter, and into FROST below for the shader; mirror
+  // the CSS fallback in liquid_glass.css when changing these. Apple's clear
+  // glass blurs lightly, slightly desaturates, and lifts the backdrop:
+  // out = in * slope + offset (sRGB). The offset is a little under Apple's
+  // 0.127 because the canvas tint above it adds the rest. toneOffset is the
+  // glass's brightness: see "Tuning the look" in docs/liquid_glass.md.
+  //
+  // The blur is the liquid_glass_frost setting, sigma px, 1 by default.
+  // frostBlur is the part of the default 1px that runs before the
+  // displacement, and frostBlurPost the fixed part after it; a different
+  // setting changes only the part before (see preBendBlur).
+  frostBlur: 0.8, // before the displacement, at the default frost
   frostBlurPost: 0.5, // after it; the two add to about 1px
   frostSaturate: 0.8,
   toneSlope: 1,
-  toneOffset: 0.092,
+  toneOffset: 0.075,
+  // Chromatic dispersion in the bent band, beyond Apple's clear glass (which
+  // has none): a real lens's index rises toward blue, so blue is bent the
+  // most and red the least, and high-contrast edges seen through the rim
+  // split into coloured fringes. Red is displaced by (1 - dispersion) of
+  // the LUT, blue by (1 + dispersion), green by exactly it; at the very
+  // edge, where the LUT peaks at about the radius (34px), 0.04 parts red
+  // from blue by under 3px. Much more and the mirrored copy at the rim turns
+  // the whole edge into a yellow-and-blue ring over any contrasty page.
+  // 0 turns it off (one displacement pass instead of three).
+  dispersion: 0.04,
 };
 const REFRACTION_FILTER_ID = "hover-glass-refraction";
 
 /**
- * The frost the shader applies to the page copy (Safari, Firefox): the CSS
- * fallback's numbers in liquid_glass.css, after a 1px blur. Contrast then
- * brightness is the CSS spelling of REFRACTION's out = in + offset.
+ * The tone the shader applies to the page copy (Safari, Firefox), after the
+ * frost blur: REFRACTION's saturation and out = in * slope + offset, spelt as
+ * contrast then brightness, the way the CSS fallback in liquid_glass.css
+ * has to spell it. brightness * (contrast * in + (1 - contrast) / 2) is that
+ * line when brightness = slope + 2 * offset and contrast = slope / brightness.
  */
-const FROST = { saturate: 0.8, contrast: 0.84, brightness: 1.184 };
+const FROST = {
+  saturate: REFRACTION.frostSaturate,
+  contrast:
+    REFRACTION.toneSlope / (REFRACTION.toneSlope + 2 * REFRACTION.toneOffset),
+  brightness: REFRACTION.toneSlope + 2 * REFRACTION.toneOffset,
+};
+
+/**
+ * The SVG filter's blur before the displacement for a frost of `sigma` px:
+ * what is left of it after the fixed blur after the displacement, so the two
+ * together come to about `sigma` (Gaussian blurs add in variance). At the
+ * default 1px this is REFRACTION.frostBlur, the fit.
+ */
+function preBendBlur(sigma: number): number {
+  const fixed = 1 - REFRACTION.frostBlur ** 2;
+  return Math.sqrt(Math.max(0, sigma * sigma - fixed));
+}
 /**
  * Frames the backdrop is re-captured after the last scroll, wheel or touch
  * event. A pinch moves the pages by a transform set in its own frame
@@ -142,7 +177,13 @@ interface RefractionState {
   /** Map size, CSS px. */
   size: number;
   feImage: SVGFEImageElement | null;
-  feDisp: SVGFEDisplacementMapElement | null;
+  /** The blur before the displacement, which the frost setting drives. */
+  feFrost: SVGFEGaussianBlurElement | null;
+  /**
+   * The displacement passes and the factor each scales the map by: one at
+   * 1, or red, green and blue at 1 - dispersion, 1, 1 + dispersion.
+   */
+  feDisp: { el: SVGFEDisplacementMapElement; k: number }[];
   /** Signature of the shape the current map was rendered for. */
   sig: string;
   scaleSet: boolean;
@@ -204,6 +245,9 @@ export class GlassEffect {
   style: GlassStyleUniforms;
   _bodyObserver: MutationObserver;
   _unsubBallStyle: (() => void) | null;
+  _unsubFrost: (() => void) | null;
+  /** Blur of the page behind the glass, CSS px (liquid_glass_frost). */
+  frost = 1;
   _lastBg: string;
   _wallpaperObserver: MutationObserver;
   _unsubWallpaperReady: (() => void) | null;
@@ -283,6 +327,9 @@ export class GlassEffect {
     this._unsubBallStyle = Config.subscribe("ball_style", () =>
       this.#refreshStyle(),
     );
+    this._unsubFrost = Config.subscribe("liquid_glass_frost", (px) =>
+      this.setFrost(px),
+    );
     // The page number reads its color from the wallpaper where the ball floats
     // over the page margin, so recolor when the wallpaper changes. The applied
     // image lands in body's inline style (WallpaperManager sets
@@ -339,6 +386,25 @@ export class GlassEffect {
   }
 
   /**
+   * Blur the page behind the glass by `px` (Gaussian sigma, CSS px), on
+   * whichever path is mounted: the SVG filter's blur before the bend
+   * (Chromium), the shader's blur of the page copy (Safari, Firefox), or the
+   * plain CSS frost. Cheap enough to call on every slider input. Kept while
+   * disabled, for the next mount.
+   */
+  setFrost(px: number) {
+    this.frost = clampFrost(px);
+    if (!this.enabled) return;
+    this.wrapper.style.setProperty("--glass-frost", `${this.frost}px`);
+    this.refraction?.feFrost?.setAttribute(
+      "stdDeviation",
+      String(preBendBlur(this.frost)),
+    );
+    this.renderer?.setFrost(this.frost);
+    this.#renderFrame();
+  }
+
+  /**
    * Mirror the glass state attributes onto an element outside the toolbar
    * wrapper, so wrapper-scoped rules in liquid_glass.css can be written
    * against it as `[data-glass="on"].the-element`.
@@ -370,6 +436,7 @@ export class GlassEffect {
 
   #mount() {
     this.pageDisplay = this.gooContainer.querySelector(".page-display");
+    this.frost = clampFrost(Config.get("liquid_glass_frost"));
 
     this.backdrop = document.createElement("div");
     this.backdrop.className = "glass-backdrop";
@@ -390,6 +457,8 @@ export class GlassEffect {
     }
     const size = CONTAINER_SIZE + MARGIN * 2;
     this.renderer.resize(size, size, window.devicePixelRatio || 1);
+    this.renderer.setFrost(this.frost);
+    this.wrapper.style.setProperty("--glass-frost", `${this.frost}px`);
     if (supportsSvgBackdropFilter() && !captureForced()) {
       this.#mountRefraction(size);
     } else {
@@ -429,18 +498,49 @@ export class GlassEffect {
     // does: the squeezed copy at the rim keeps its detail instead of
     // smearing. feDisplacementMap samples nearest-neighbour, so a little
     // blur after it hides the grain where the map changes fastest.
+    // Saturation runs before the bend: it is linear and per pixel, so it
+    // commutes with the displacement and the blurs, and done first it
+    // leaves the dispersion's fringes their full colour.
+    // With dispersion, the page is displaced three times at three scales
+    // (set by #updateRefractionMap), one colour channel is kept from each,
+    // and the three are summed back into one image. Each keeps the page's
+    // alpha, which is 1 over an opaque page, so the sum stays 1.
     // The feComposite masks the output with the map's alpha, which is the silhouette.
+    const D = REFRACTION.dispersion;
+    const disp = (k: number, result: string) =>
+      `<feDisplacementMap in="tinted" in2="map" scale="0" data-k="${k}"
+                          xChannelSelector="R" yChannelSelector="G" result="${result}" />`;
+    // A colour matrix passing channel `ch` (0 = R, 1 = G, 2 = B) and alpha,
+    // zeroing the other two.
+    const keep = (ch: number, from: string, result: string) => {
+      const rows = [0, 1, 2, 3].map((i) =>
+        [0, 1, 2, 3, 4]
+          .map((j) => (j === i && (i === ch || i === 3) ? 1 : 0))
+          .join(" "),
+      );
+      return `<feColorMatrix in="${from}" type="matrix" values="${rows.join("  ")}" result="${result}" />`;
+    };
+    const bend =
+      D > 0
+        ? `${disp(1 - D, "dispR")}
+          ${disp(1, "dispG")}
+          ${disp(1 + D, "dispB")}
+          ${keep(0, "dispR", "chR")}
+          ${keep(1, "dispG", "chG")}
+          ${keep(2, "dispB", "chB")}
+          <feComposite in="chR" in2="chG" operator="arithmetic" k2="1" k3="1" result="chRG" />
+          <feComposite in="chRG" in2="chB" operator="arithmetic" k2="1" k3="1" result="refracted" />`
+        : disp(1, "refracted");
     svg.innerHTML = `
       <defs>
         <filter id="${REFRACTION_FILTER_ID}" x="0" y="0" width="${size}" height="${size}"
                 filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
           <feImage x="0" y="0" width="${size}" height="${size}" result="map" />
-          <feGaussianBlur in="SourceGraphic" stdDeviation="${REFRACTION.frostBlur}" result="frosted" />
-          <feDisplacementMap in="frosted" in2="map" scale="0"
-                             xChannelSelector="R" yChannelSelector="G" result="refracted" />
+          <feGaussianBlur in="SourceGraphic" stdDeviation="${preBendBlur(this.frost)}" result="frosted" />
+          <feColorMatrix in="frosted" type="saturate" values="${REFRACTION.frostSaturate}" result="tinted" />
+          ${bend}
           <feGaussianBlur in="refracted" stdDeviation="${REFRACTION.frostBlurPost}" result="smoothed" />
-          <feColorMatrix in="smoothed" type="saturate" values="${REFRACTION.frostSaturate}" result="tinted" />
-          <feComponentTransfer in="tinted" result="toned">
+          <feComponentTransfer in="smoothed" result="toned">
             <feFuncR type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
             <feFuncG type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
             <feFuncB type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
@@ -456,7 +556,11 @@ export class GlassEffect {
       maxDisp,
       size,
       feImage: svg.querySelector("feImage"),
-      feDisp: svg.querySelector("feDisplacementMap"),
+      feFrost: svg.querySelector("feGaussianBlur"),
+      feDisp: [...svg.querySelectorAll("feDisplacementMap")].map((el) => ({
+        el,
+        k: Number(el.dataset.k),
+      })),
       sig: "",
       scaleSet: false,
     };
@@ -485,6 +589,7 @@ export class GlassEffect {
       lut,
       bezelWidth: REFRACTION.bezelWidth,
       frost: [FROST.saturate, FROST.contrast, FROST.brightness],
+      dispersion: REFRACTION.dispersion,
     });
     this.capture = new BackdropCapture({
       onOverlayChange: this._onCaptureTrigger,
@@ -615,7 +720,9 @@ export class GlassEffect {
     r.feImage.setAttribute("href", map.url);
     if (!r.scaleSet) {
       r.scaleSet = true;
-      r.feDisp.setAttribute("scale", String(map.scale));
+      for (const { el, k } of r.feDisp) {
+        el.setAttribute("scale", String(map.scale * k));
+      }
     }
   }
 
@@ -654,6 +761,7 @@ export class GlassEffect {
     this.refraction = null;
     delete this.wrapper.dataset.glassRefract;
     delete this.wrapper.dataset.glassText;
+    this.wrapper.style.removeProperty("--glass-frost");
     this.pageDisplay = null;
     this.textLight = null;
     this.lastSampleX = null;
@@ -675,6 +783,7 @@ export class GlassEffect {
   destroy() {
     this.setEnabled(false);
     this._unsubBallStyle();
+    this._unsubFrost();
     this._unsubWallpaperReady();
   }
 
@@ -996,6 +1105,13 @@ function sampleWallpaperLuminance(x: number, y: number) {
   } catch {
     return null; // tainted (cross-origin without CORS)
   }
+}
+
+/** A frost value from storage or a slider, made safe to render. */
+function clampFrost(px: number): number {
+  if (!Number.isFinite(px)) return 1;
+  const { min, max } = GLASS_FROST_RANGE;
+  return Math.min(Math.max(px, min), max);
 }
 
 /** Mean Rec.601 luminance (0..1) of an RGBA pixel buffer. */

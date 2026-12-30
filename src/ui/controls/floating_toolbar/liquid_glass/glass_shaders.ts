@@ -4,7 +4,8 @@
  * The fragment shader derives everything from a single signed-distance
  * field (two circles combined with a polynomial smooth-min):
  *   - silhouette  → smoothstep over the distance, AA'd with fwidth,
- *   - drop shadow → the same field sampled at a downward offset,
+ *   - shadow      → the same field, blurred analytically: a contact shadow
+ *                   at the rim and a soft key shadow offset downward,
  *   - edge rim    → a bright hairline plus a soft inner glow, lit from
  *                   above and below, and a dark hairline on the left and
  *                   right edges. Shape and gains are measured from SwiftUI's
@@ -15,7 +16,8 @@
  * page itself (refraction_map.ts), and this pass only supplies tint, the
  * bright glass edge and the shadow. Elsewhere (u_refract = 1) it draws the
  * whole interior too, under the rest, from a copy of the page behind the
- * ball (backdrop_capture.ts): bent along the same bezel LUT, then frosted
+ * ball (backdrop_capture.ts): bent along the same bezel LUT, each colour
+ * channel by its own amount (dispersion), then frosted
  * and toned as the backdrop layer's CSS filter would. The backdrop layer
  * is off there. One image for the whole ball: a bent rim from the copy over
  * the compositor's live frost needed the two to match pixel for pixel,
@@ -53,6 +55,8 @@ uniform sampler2D u_backdrop; // the page behind the layer box, same box as this
 uniform sampler2D u_lut;      // bezel displacement, px, over depth 0..u_bezel.x
 uniform vec2      u_bezel;    // band width px, LUT length
 uniform vec3      u_frost;    // saturate, contrast, brightness — the backdrop layer's CSS stack
+uniform float     u_disperse; // dispersion: R bends by 1 - this, B by 1 + this (see REFRACTION)
+uniform float     u_blur;     // frost sigma, CSS px (the liquid_glass_frost setting)
 
 // ── Edge-rim knobs. Tunable. ────────────────────────────────────────
 // Measured on Apple's clear glass: the highlight is added to the backdrop
@@ -76,9 +80,20 @@ const float EDGE_DARK_POW  = 4.0;
 // it stays faint; REFRACTION.toneOffset makes up the rest of the lift.
 const float BODY_ALPHA_DAY   = 0.05;
 const float BODY_ALPHA_NIGHT = 0.05;
-// Drop shadow under the shape. Apple's clear glass has none; this keeps a
-// trace of one for a lift off flat pages.
-const float SHADOW_ALPHA   = 0.04;
+// Elevation shadow under the shape. Apple's .clear glass has none, which
+// leaves the ball floating ambiguously over flat pages, so it gets the lift
+// of a floating control: a tight contact shadow hugging the rim (where the
+// glass meets the page) and a soft key shadow cast downward. Each is the
+// silhouette blurred by a Gaussian of the given sigma, px, so both stretch
+// with the goo. Night alphas are higher: dark-on-dark needs more to read.
+const float SHADOW_CONTACT_SIGMA = 1.6;
+const float SHADOW_CONTACT_Y     = 0.5;
+const float SHADOW_CONTACT_DAY   = 0.14;
+const float SHADOW_CONTACT_NIGHT = 0.30;
+const float SHADOW_KEY_SIGMA     = 6.0;
+const float SHADOW_KEY_Y         = 4.0;
+const float SHADOW_KEY_DAY       = 0.16;
+const float SHADOW_KEY_NIGHT     = 0.34;
 
 // ── Pointer-glow knobs. Tunable. ────────────────────────────────────
 // Gaussian falloff radius, px: wide+faint on hover, tight+bright on press
@@ -140,18 +155,35 @@ float fieldDist(vec2 p) {
 }
 
 /**
- * The captured backdrop at q (CSS px), through the backdrop layer's
- * blur(1px): a 5×5 Gaussian, sigma 1px, at whole-px taps. textureLod
- * because the callers branch per pixel, where implicit derivatives are
- * undefined.
+ * Coverage of the silhouette blurred by a Gaussian of sigma px, at signed
+ * distance d from its edge: Phi(-d / sigma), with the logistic approximation
+ * of the normal CDF (max error under 1%). Exact for a straight edge, and
+ * close for one whose radius is large against sigma.
+ */
+float blurredCoverage(float d, float sigma) {
+  return 1.0 / (1.0 + exp(1.702 * d / sigma));
+}
+
+/**
+ * The captured backdrop at q (CSS px), frosted by a Gaussian of sigma
+ * u_blur px: a 5×5 Gaussian of sigma one tap, with the taps u_blur px
+ * apart. Taps further apart than a texel would skip the texels between and
+ * leave the page's detail showing through as streaks, so they read a mip
+ * level whose texels span the tap spacing. Up to 1px that is eased off by
+ * one level, so at u_blur = 1 on a 2x display it is level 0, whole-px taps,
+ * the 1px frost of the fit exactly; from 2px on it is the full level.
+ * textureLod because the callers branch per pixel, where implicit
+ * derivatives are undefined.
  */
 vec3 backdropBlurred(vec2 q) {
+  if (u_blur < 0.01) return textureLod(u_backdrop, q / u_size, 0.0).rgb;
   const float W[5] = float[5](0.05449, 0.24420, 0.40262, 0.24420, 0.05449);
+  float lod = max(log2(u_blur * u_dpr) - clamp(2.0 - u_blur, 0.0, 1.0), 0.0);
   vec3 acc = vec3(0.0);
   for (int j = -2; j <= 2; j++) {
     for (int i = -2; i <= 2; i++) {
-      vec2 uv = (q + vec2(float(i), float(j))) / u_size;
-      acc += W[i + 2] * W[j + 2] * textureLod(u_backdrop, uv, 0.0).rgb;
+      vec2 uv = (q + vec2(float(i), float(j)) * u_blur) / u_size;
+      acc += W[i + 2] * W[j + 2] * textureLod(u_backdrop, uv, lod).rgb;
     }
   }
   return acc;
@@ -197,9 +229,15 @@ void main() {
   // as "deep interior" — the correct answer there.
   float d = fg.z / gm;
 
-  // Soft shadow below the shape, only visible outside the body.
-  float ds = fieldDist(p - vec2(0.0, 6.0));
-  float shadow = (1.0 - body) * smoothstep(8.0, -12.0, ds) * SHADOW_ALPHA;
+  // Elevation shadow, only visible outside the body. The two layers combine
+  // as stacked shadows do: each covers what the other left.
+  float contact = blurredCoverage(fieldDist(p - vec2(0.0, SHADOW_CONTACT_Y)),
+                                  SHADOW_CONTACT_SIGMA)
+                * mix(SHADOW_CONTACT_DAY, SHADOW_CONTACT_NIGHT, u_night);
+  float key = blurredCoverage(fieldDist(p - vec2(0.0, SHADOW_KEY_Y)),
+                              SHADOW_KEY_SIGMA)
+            * mix(SHADOW_KEY_DAY, SHADOW_KEY_NIGHT, u_night);
+  float shadow = (1.0 - body) * (1.0 - (1.0 - contact) * (1.0 - key));
 
   // Rim: glow + hairline around the vertical light axis, and a dark
   // hairline around the horizontal one. e is the depth inside, px.
@@ -240,6 +278,13 @@ void main() {
   // depth e into the band picks a displacement off the LUT, and the page is
   // read that far inward along the normal; deeper in, it is read in place.
   // Opaque over the whole body, like the backdrop layer it stands in for.
+  //
+  // Dispersion: glass bends short wavelengths more than long ones, so in
+  // the band each channel is read at its own displacement, red the least
+  // and blue the most, as the Chromium filter's three displacement passes
+  // do. Each read is frosted whole before its channel is kept, because
+  // saturate mixes channels and the Chromium filter saturates before it
+  // splits them. Deeper in, where the LUT is 0, one read serves all three.
   if (u_refract > 0.5 && body > 0.0) {
     float disp = 0.0;
     if (e < u_bezel.x) {
@@ -247,7 +292,16 @@ void main() {
       float t = (e / u_bezel.x) * (n - 1.0);
       disp = textureLod(u_lut, vec2((t + 0.5) / n, 0.5), 0.0).r;
     }
-    vec3 page = frost(backdropBlurred(p - g * disp));
+    vec3 page;
+    if (disp * u_disperse > 0.05) {
+      page = vec3(
+        frost(backdropBlurred(p - g * disp * (1.0 - u_disperse))).r,
+        frost(backdropBlurred(p - g * disp)).g,
+        frost(backdropBlurred(p - g * disp * (1.0 + u_disperse))).b
+      );
+    } else {
+      page = frost(backdropBlurred(p - g * disp));
+    }
     glass += (1.0 - glass.a) * vec4(page * body, body);
   }
   outColor = glass;

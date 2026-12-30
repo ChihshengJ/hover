@@ -5,7 +5,7 @@
 import { WallpaperManager } from "./wallpaper.js";
 import { BallEditor } from "./ball_editor.js";
 import { ActionButton } from "../controls/action_button.js";
-import { Config } from "./config.js";
+import { Config, GLASS_FROST_RANGE } from "./config.js";
 
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
 import type { WallpaperPreset } from "./wallpaper.js";
@@ -252,6 +252,18 @@ export class Settings {
                   <span class="settings-toggle-knob"></span>
                 </label>
               </div>
+              <div class="settings-toggle-row settings-slider-row liquid-glass-frost-row">
+                <div class="settings-toggle-info">
+                  <span class="settings-toggle-label">Glass Frost</span>
+                  <span class="settings-toggle-description">How much the glass blurs the page behind it</span>
+                  <span class="settings-toggle-locked-note">*Turn on the liquid glass effect to adjust</span>
+                </div>
+                <div class="settings-slider-control">
+                  <input type="range" class="styled-slider liquid-glass-frost-slider"
+                         min="${GLASS_FROST_RANGE.min}" max="${GLASS_FROST_RANGE.max}" step="0.25"
+                         aria-label="Glass frost">
+                </div>
+              </div>
               <div class="settings-toggle-row">
                 <div class="settings-toggle-info">
                   <span class="settings-toggle-label">Theme-colored Buttons</span>
@@ -497,6 +509,29 @@ export class Settings {
     const liquidGlassToggle = overlay.querySelector<HTMLInputElement>(
       ".liquid-glass-toggle",
     );
+    // Glass frost slider: previews on every input, saves once on release.
+    // It only means something while glass is on, so it locks while it's off.
+    const frostRow = overlay.querySelector<HTMLElement>(
+      ".liquid-glass-frost-row",
+    );
+    const frostSlider = overlay.querySelector<HTMLInputElement>(
+      ".liquid-glass-frost-slider",
+    );
+    const lockFrost = (glassOn: boolean) => {
+      frostRow?.classList.toggle("glass-locked", !glassOn);
+      if (frostSlider) frostSlider.disabled = !glassOn;
+    };
+    if (frostSlider) {
+      frostSlider.value = String(Config.get("liquid_glass_frost"));
+      lockFrost(Config.get("liquid_glass_enabled"));
+      frostSlider.addEventListener("input", () => {
+        this.wm.toolbar?.setGlassFrost(Number(frostSlider.value));
+      });
+      frostSlider.addEventListener("change", () => {
+        Config.set("liquid_glass_frost", Number(frostSlider.value));
+      });
+    }
+
     if (liquidGlassToggle) {
       liquidGlassToggle.checked = Config.get("liquid_glass_enabled");
       liquidGlassToggle.addEventListener("change", () => {
@@ -507,6 +542,7 @@ export class Settings {
         // Glass drives the page-number color from the backdrop and overrides
         // the theme tint, so lock both of those controls while it's on.
         this.ballStyle.setGlassActive(liquidGlassToggle.checked);
+        lockFrost(liquidGlassToggle.checked);
       });
     }
 

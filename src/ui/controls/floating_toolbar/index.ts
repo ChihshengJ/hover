@@ -254,6 +254,11 @@ export class FloatingToolbar {
     this.glassEffect.setEnabled(enabled);
   }
 
+  /** Preview a frost (blur, CSS px) on the glass without saving it. */
+  setGlassFrost(px: number) {
+    this.glassEffect.setFrost(px);
+  }
+
   enterSplitMode() {
     this.autoHide.enterSplitMode();
   }

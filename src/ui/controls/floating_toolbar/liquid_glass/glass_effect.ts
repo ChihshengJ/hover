@@ -185,6 +185,7 @@ export class GlassEffect {
   /** The drag loop took the copy last frame; see afterDragWrites. */
   #dragSynced = false;
   _onCaptureTrigger: () => void;
+  _onLayoutChange: () => void;
   /** Page renders (they set data-tone) change the pixels behind the ball. */
   _toneObserver: MutationObserver;
   rafId: number | null;
@@ -304,6 +305,7 @@ export class GlassEffect {
     });
 
     this._onCaptureTrigger = () => this.#kickCapture();
+    this._onLayoutChange = () => this.#syncCapture();
     this._toneObserver = new MutationObserver(() => this.#kickCapture());
   }
 
@@ -486,6 +488,7 @@ export class GlassEffect {
     });
     this.capture = new BackdropCapture({
       onOverlayChange: this._onCaptureTrigger,
+      onLayoutChange: this._onLayoutChange,
     });
     this.#captureDirty = true;
 
@@ -523,6 +526,21 @@ export class GlassEffect {
       }
     };
     this.#captureRaf = requestAnimationFrame(tick);
+  }
+
+  /**
+   * The pages were laid out again (a zoom, a pane resize): copy them now and
+   * redraw, in the frame they change, so this frame doesn't go out with a
+   * copy an earlier frame callback took of the layout before. The drag
+   * loop's claim on the next copy is left as it was.
+   */
+  #syncCapture() {
+    if (!this.enabled || !this.capture) return;
+    this.#captureDirty = true;
+    const synced = this.#dragSynced;
+    this.#dragSynced = false;
+    if (this.#updateCapture()) this.#renderFrame();
+    this.#dragSynced = synced;
   }
 
   /**
@@ -566,6 +584,7 @@ export class GlassEffect {
       this.capture = new BackdropCapture({
         images: false,
         onOverlayChange: this._onCaptureTrigger,
+        onLayoutChange: this._onLayoutChange,
       });
       this.#captureDirty = true;
     }

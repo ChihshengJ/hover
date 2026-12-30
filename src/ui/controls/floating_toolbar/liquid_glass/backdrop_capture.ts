@@ -64,11 +64,24 @@ export class BackdropCapture {
   /** Watches the overlay layers met so far for marks added, moved or restyled. */
   #overlayObserver: MutationObserver | null;
   #observed = new WeakSet<Element>();
+  /** Watches each pane's scroll area and stage for a new size; see capture(). */
+  #layoutObserver: ResizeObserver | null;
+  #layoutObserved = new WeakSet<Element>();
 
   constructor({
     images = true,
     onOverlayChange,
-  }: { images?: boolean; onOverlayChange?: () => void } = {}) {
+    onLayoutChange,
+  }: {
+    images?: boolean;
+    /** Overlay marks were added, removed or restyled. */
+    onOverlayChange?: () => void;
+    /**
+     * A pane or its pages changed size. Called where ResizeObserver delivers:
+     * after this frame's layout, before it is painted.
+     */
+    onLayoutChange?: () => void;
+  } = {}) {
     this.#images = images;
     this.canvas = document.createElement("canvas");
     // Opaque: every pixel is painted, starting with the body background.
@@ -76,12 +89,18 @@ export class BackdropCapture {
     this.#overlayObserver = onOverlayChange
       ? new MutationObserver(onOverlayChange)
       : null;
+    this.#layoutObserver =
+      onLayoutChange && typeof ResizeObserver === "function"
+        ? new ResizeObserver(onLayoutChange)
+        : null;
   }
 
-  /** Stop watching the overlay layers. */
+  /** Stop watching the overlay layers and the panes. */
   dispose() {
     this.#overlayObserver?.disconnect();
     this.#overlayObserver = null;
+    this.#layoutObserver?.disconnect();
+    this.#layoutObserver = null;
   }
 
   /**
@@ -106,6 +125,7 @@ export class BackdropCapture {
     for (const area of document.querySelectorAll<HTMLElement>(
       ".pane-scroll-area",
     )) {
+      this.#watchLayout(area);
       const r = area.getBoundingClientRect();
       if (!overlaps(r, box, 0)) continue;
       ctx.save();
@@ -115,6 +135,24 @@ export class BackdropCapture {
       paintPages(ctx, area, box, k);
       this.#paintOverlays({ ctx, canvas: this.canvas, box, k }, area);
       ctx.restore();
+    }
+  }
+
+  /**
+   * A zoom lays the pages out again in a frame callback of its own, which
+   * may run after the one that took this copy: a copy can catch the pages
+   * between a pinch's preview transform and the layout it commits, at the old
+   * scale. Every zoom changes the stage's size (its height follows the
+   * pages), and a pane resize changes the scroll area's, so a ResizeObserver
+   * on both reports the new layout once it is in, before it is painted.
+   */
+  #watchLayout(area: HTMLElement) {
+    if (!this.#layoutObserver) return;
+    const stage = area.querySelector(".viewer-stage");
+    for (const el of [area, stage]) {
+      if (!el || this.#layoutObserved.has(el)) continue;
+      this.#layoutObserved.add(el);
+      this.#layoutObserver.observe(el);
     }
   }
 

@@ -69,6 +69,8 @@ export interface ConfigValues {
   progress_bar_enabled: boolean;
   toolbar_auto_collapse: boolean;
   liquid_glass_enabled: boolean;
+  /** Frost of the liquid glass: blur of the page behind it, CSS px. */
+  liquid_glass_frost: number;
   default_tool: string;
   wallpaper_meta: WallpaperMeta;
   ball_style: BallStyle;
@@ -81,6 +83,9 @@ export interface ConfigValues {
 }
 
 export type ConfigKey = keyof ConfigValues;
+
+/** liquid_glass_frost's range, CSS px: the settings slider's ends. */
+export const GLASS_FROST_RANGE = { min: 0, max: 5 };
 
 /** One schema row: where the value is stored, and what it is when unset. */
 type SchemaEntry<K extends ConfigKey> = {
@@ -128,9 +133,16 @@ const SCHEMA: { [K in ConfigKey]: SchemaEntry<K> } = {
     storageKey: "hover_toolbar_auto_collapse",
     default: true,
   },
+  // Glass is the default look; a stored false (the user switched it off)
+  // still wins, so only people who never touched the toggle move over.
   liquid_glass_enabled: {
     storageKey: "hover_liquid_glass_enabled",
-    default: false,
+    default: true,
+  },
+  // 1px is Apple's clear glass (see REFRACTION in glass_effect.ts).
+  liquid_glass_frost: {
+    storageKey: "hover_liquid_glass_frost",
+    default: 1,
   },
   default_tool: {
     storageKey: "hover_action_button_default_tool",

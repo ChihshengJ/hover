@@ -6,14 +6,18 @@
  * Two layers are inserted into the goo container when enabled:
  *   1. `.glass-backdrop` — a div carrying the native backdrop-filter blur.
  *      This is what makes the glass "see" the live page behind it (PDF
- *      canvases, night mode inversion and all) without any texture capture.
+ *      canvases, night mode and all) without any texture capture.
  *      On Chromium the frost is routed through an SVG feDisplacementMap
  *      filter that adds physically-derived refraction and masks itself to
- *      the smooth-min field (see refraction_map.js); elsewhere it is
- *      clipped per frame to the analytic Bézier metaball outline.
+ *      the smooth-min field (see refraction_map.js). Where that filter
+ *      isn't available (Safari, Firefox) the layer is off, and the canvas
+ *      below draws what it would have shown.
  *   2. `.glass-canvas`  — the WebGL2 pass drawing silhouette tint, the lit
  *      edge rim and drop shadow from the same two-circle field (see
- *      glass_shaders.js).
+ *      glass_shaders.js). On Safari and Firefox it also draws the page
+ *      behind the glass, bent along the rim, frosted and toned, from a copy
+ *      of the page (backdrop_capture.ts) refreshed whenever the page or the
+ *      ball moves.
  *
  * Rendering is on-demand: a rAF loop runs only while the goo physics are
  * unsettled (drag, spring return, click impulse); idle cost is one cached
@@ -23,7 +27,7 @@
  * original implementation (CSS switches on wrapper[data-glass]).
  */
 
-import { Config } from "../../../settings/config.js";
+import { Config, GLASS_FROST_RANGE } from "../../../settings/config.js";
 import { GooState } from "./goo_state.js";
 import { GlowState } from "./glow_state.js";
 import { GlassRenderer } from "./glass_renderer.js";
@@ -35,6 +39,11 @@ import {
   supportsSvgBackdropFilter,
 } from "./refraction_map.js";
 import type { BezelLUTOptions } from "./refraction_map.js";
+import {
+  BackdropCapture,
+  onWallpaperReady,
+  wallpaperImage,
+} from "./backdrop_capture.js";
 import { sampleLuminance } from "../../../../viewer/page_luminance.js";
 
 /** Goo container CSS size, px (see .goo-container). */
@@ -61,26 +70,105 @@ const NIGHT_GRAD_DEG = 140;
  * animation frame re-splats it over the live metaball SDF, so the
  * refraction rides the whole goo — ball, blob and bridge.
  * All lengths are CSS px. Tunable.
+ *
+ * The values are fitted to SwiftUI's `.glassEffect(.clear, in: Circle())`
+ * on a 70pt circle (macOS 27), measured by rendering both over gray ramps
+ * and solving for where each output pixel samples the backdrop. Apple's
+ * displacement lives in a fixed ~18px band at the rim and grows to about
+ * the radius at the edge, so the outermost pixels show a mirrored, squeezed
+ * copy of the interior; the middle is unbent. This bezel reproduces that
+ * curve to within 0.4px. Its tone (frost/saturate/toneSlope/toneOffset)
+ * is the same measurement's flat-field response.
  */
 const REFRACTION: BezelLUTOptions & {
   frostBlur: number;
+  frostBlurPost: number;
   frostSaturate: number;
+  toneSlope: number;
+  toneOffset: number;
+  dispersion: number;
 } = {
-  // Height cross-section: "circle" | "squircle" | "concave". "circle" curves
-  // all the way to the center; "squircle" flattens past the outer ~15% of
-  // the band, which leaves everything deeper (the bridge!) unrefracted.
-  profile: "circle",
-  // Band that bends light, measured inward from the silhouette. At BALL_R
-  // the dome spans the whole goo — ball, blob and the bridge saddle all
-  // refract as one liquid body. Shrink it for a flat-topped, rim-only look.
-  bezelWidth: 25,
-  bezelHeight: 15, // surface rise across the band — steeper = stronger bend
-  thickness: 25, // flat glass depth under the dome — amplifies the bend
+  // Height cross-section: "circle" | "squircle" | "concave". "squircle"
+  // stays steep at the rim and flattens inside, which is the Apple shape.
+  // "circle" bends all the way to the center instead.
+  profile: "squircle",
+  // Band that bends light, measured inward from the silhouette. Deeper than
+  // this the glass is flat and the backdrop passes straight through.
+  bezelWidth: 26,
+  bezelHeight: 30, // surface rise across the band — steeper = stronger bend
+  thickness: 10, // flat glass depth under the dome — amplifies the bend
   refractiveIndex: 2, // 1.5 ≈ glass, 1.33 ≈ water; higher = stronger
-  frostBlur: 0, // baked into the SVG filter; mirror the CSS fallback
-  frostSaturate: 2, // (blur(2px) saturate(150%)) when changing these
+  // Baked into the SVG filter, and into FROST below for the shader; mirror
+  // the CSS fallback in liquid_glass.css when changing these. Apple's clear
+  // glass blurs lightly, slightly desaturates, and lifts the backdrop:
+  // out = in * slope + offset (sRGB). The offset is a little under Apple's
+  // 0.127 because the canvas tint above it adds the rest. toneOffset is the
+  // glass's brightness: see "Tuning the look" in docs/liquid_glass.md.
+  //
+  // The blur is the liquid_glass_frost setting, sigma px, 1 by default.
+  // frostBlur is the part of the default 1px that runs before the
+  // displacement, and frostBlurPost the fixed part after it; a different
+  // setting changes only the part before (see preBendBlur).
+  frostBlur: 0.8, // before the displacement, at the default frost
+  frostBlurPost: 0.5, // after it; the two add to about 1px
+  frostSaturate: 0.8,
+  toneSlope: 1,
+  toneOffset: 0.075,
+  // Chromatic dispersion in the bent band, beyond Apple's clear glass (which
+  // has none): a real lens's index rises toward blue, so blue is bent the
+  // most and red the least, and high-contrast edges seen through the rim
+  // split into coloured fringes. Red is displaced by (1 - dispersion) of
+  // the LUT, blue by (1 + dispersion), green by exactly it; at the very
+  // edge, where the LUT peaks at about the radius (34px), 0.04 parts red
+  // from blue by under 3px. Much more and the mirrored copy at the rim turns
+  // the whole edge into a yellow-and-blue ring over any contrasty page.
+  // 0 turns it off (one displacement pass instead of three).
+  dispersion: 0.04,
 };
 const REFRACTION_FILTER_ID = "hover-glass-refraction";
+
+/**
+ * The tone the shader applies to the page copy (Safari, Firefox), after the
+ * frost blur: REFRACTION's saturation and out = in * slope + offset, spelt as
+ * contrast then brightness, the way the CSS fallback in liquid_glass.css
+ * has to spell it. brightness * (contrast * in + (1 - contrast) / 2) is that
+ * line when brightness = slope + 2 * offset and contrast = slope / brightness.
+ */
+const FROST = {
+  saturate: REFRACTION.frostSaturate,
+  contrast:
+    REFRACTION.toneSlope / (REFRACTION.toneSlope + 2 * REFRACTION.toneOffset),
+  brightness: REFRACTION.toneSlope + 2 * REFRACTION.toneOffset,
+};
+
+/**
+ * The SVG filter's blur before the displacement for a frost of `sigma` px:
+ * what is left of it after the fixed blur after the displacement, so the two
+ * together come to about `sigma` (Gaussian blurs add in variance). At the
+ * default 1px this is REFRACTION.frostBlur, the fit.
+ */
+function preBendBlur(sigma: number): number {
+  const fixed = 1 - REFRACTION.frostBlur ** 2;
+  return Math.sqrt(Math.max(0, sigma * sigma - fixed));
+}
+/**
+ * Frames the backdrop is re-captured after the last scroll, wheel or touch
+ * event. A pinch moves the pages by a transform set in its own frame
+ * callback, which may run after this one; the trailing frames pick it up.
+ */
+const CAPTURE_TRAIL_FRAMES = 3;
+
+/**
+ * Force the captured-backdrop rim on Chromium, to compare it against the SVG
+ * filter there: `localStorage.hover_glass_capture = "1"`, then reload.
+ */
+function captureForced(): boolean {
+  try {
+    return localStorage.getItem("hover_glass_capture") === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** The SVG displacement filter's live handles, once mounted. */
 interface RefractionState {
@@ -89,7 +177,13 @@ interface RefractionState {
   /** Map size, CSS px. */
   size: number;
   feImage: SVGFEImageElement | null;
-  feDisp: SVGFEDisplacementMapElement | null;
+  /** The blur before the displacement, which the frost setting drives. */
+  feFrost: SVGFEGaussianBlurElement | null;
+  /**
+   * The displacement passes and the factor each scales the map by: one at
+   * 1, or red, green and blue at 1 - dispersion, 1, 1 + dispersion.
+   */
+  feDisp: { el: SVGFEDisplacementMapElement; k: number }[];
   /** Signature of the shape the current map was rendered for. */
   sig: string;
   scaleSet: boolean;
@@ -121,6 +215,20 @@ export class GlassEffect {
   renderer: GlassRenderer | null;
   refractionSvg: SVGSVGElement | null;
   refraction: RefractionState | null;
+  /** The page copy the glass draws, where the backdrop can't refract. */
+  capture: BackdropCapture | null = null;
+  /** Something behind the ball changed since the last capture. */
+  #captureDirty = true;
+  /** Layer box and dpr of the last capture. */
+  #captureSig = "";
+  #captureFrames = 0;
+  #captureRaf: number | null = null;
+  /** The drag loop took the copy last frame; see afterDragWrites. */
+  #dragSynced = false;
+  _onCaptureTrigger: () => void;
+  _onLayoutChange: () => void;
+  /** Page renders (they set data-tone) change the pixels behind the ball. */
+  _toneObserver: MutationObserver;
   rafId: number | null;
   lastT: number;
   lastClip: string;
@@ -137,6 +245,9 @@ export class GlassEffect {
   style: GlassStyleUniforms;
   _bodyObserver: MutationObserver;
   _unsubBallStyle: (() => void) | null;
+  _unsubFrost: (() => void) | null;
+  /** Blur of the page behind the glass, CSS px (liquid_glass_frost). */
+  frost = 1;
   _lastBg: string;
   _wallpaperObserver: MutationObserver;
   _unsubWallpaperReady: (() => void) | null;
@@ -216,6 +327,9 @@ export class GlassEffect {
     this._unsubBallStyle = Config.subscribe("ball_style", () =>
       this.#refreshStyle(),
     );
+    this._unsubFrost = Config.subscribe("liquid_glass_frost", (px) =>
+      this.setFrost(px),
+    );
     // The page number reads its color from the wallpaper where the ball floats
     // over the page margin, so recolor when the wallpaper changes. The applied
     // image lands in body's inline style (WallpaperManager sets
@@ -230,8 +344,16 @@ export class GlassEffect {
       if (bg === this._lastBg) return;
       this._lastBg = bg;
       this.refreshTextColor();
+      this.#kickCapture();
     });
-    this._unsubWallpaperReady = onWallpaperReady(() => this.refreshTextColor());
+    this._unsubWallpaperReady = onWallpaperReady(() => {
+      this.refreshTextColor();
+      this.#kickCapture();
+    });
+
+    this._onCaptureTrigger = () => this.#kickCapture();
+    this._onLayoutChange = () => this.#syncCapture();
+    this._toneObserver = new MutationObserver(() => this.#kickCapture());
   }
 
   // ╍╍╍ Lifecycle ╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍
@@ -261,6 +383,25 @@ export class GlassEffect {
       this.#unmount();
       this.#broadcastGlassState();
     }
+  }
+
+  /**
+   * Blur the page behind the glass by `px` (Gaussian sigma, CSS px), on
+   * whichever path is mounted: the SVG filter's blur before the bend
+   * (Chromium), the shader's blur of the page copy (Safari, Firefox), or the
+   * plain CSS frost. Cheap enough to call on every slider input. Kept while
+   * disabled, for the next mount.
+   */
+  setFrost(px: number) {
+    this.frost = clampFrost(px);
+    if (!this.enabled) return;
+    this.wrapper.style.setProperty("--glass-frost", `${this.frost}px`);
+    this.refraction?.feFrost?.setAttribute(
+      "stdDeviation",
+      String(preBendBlur(this.frost)),
+    );
+    this.renderer?.setFrost(this.frost);
+    this.#renderFrame();
   }
 
   /**
@@ -295,6 +436,7 @@ export class GlassEffect {
 
   #mount() {
     this.pageDisplay = this.gooContainer.querySelector(".page-display");
+    this.frost = clampFrost(Config.get("liquid_glass_frost"));
 
     this.backdrop = document.createElement("div");
     this.backdrop.className = "glass-backdrop";
@@ -304,7 +446,10 @@ export class GlassEffect {
     this.gooContainer.prepend(this.canvas);
     this.gooContainer.prepend(this.backdrop);
 
-    this.renderer = new GlassRenderer(this.canvas, () => this.#renderFrame());
+    this.renderer = new GlassRenderer(this.canvas, () => {
+      this.#captureDirty = true; // the restored context lost the backdrop
+      this.#renderFrame();
+    });
     if (!this.renderer.init()) {
       console.warn("[hover] WebGL2 unavailable — liquid glass disabled");
       this.#unmount();
@@ -312,7 +457,13 @@ export class GlassEffect {
     }
     const size = CONTAINER_SIZE + MARGIN * 2;
     this.renderer.resize(size, size, window.devicePixelRatio || 1);
-    this.#mountRefraction(size);
+    this.renderer.setFrost(this.frost);
+    this.wrapper.style.setProperty("--glass-frost", `${this.frost}px`);
+    if (supportsSvgBackdropFilter() && !captureForced()) {
+      this.#mountRefraction(size);
+    } else {
+      this.#mountCapture();
+    }
 
     this.ball?.addEventListener("pointermove", this._onHoverMove);
     this.ball?.addEventListener("pointerenter", this._onHoverEnter);
@@ -332,8 +483,6 @@ export class GlassEffect {
    * the goo. The LUT never changes, so neither does the filter's scale.
    */
   #mountRefraction(size: number) {
-    if (!supportsSvgBackdropFilter()) return;
-
     const { lut, maxDisp } = buildBezelLUT(REFRACTION);
     if (!(maxDisp > 0)) return;
 
@@ -345,17 +494,58 @@ export class GlassEffect {
     svg.style.position = "absolute";
     svg.style.width = "0";
     svg.style.height = "0";
+    // Most of the frost blurs before the displacement, as Apple's glass
+    // does: the squeezed copy at the rim keeps its detail instead of
+    // smearing. feDisplacementMap samples nearest-neighbour, so a little
+    // blur after it hides the grain where the map changes fastest.
+    // Saturation runs before the bend: it is linear and per pixel, so it
+    // commutes with the displacement and the blurs, and done first it
+    // leaves the dispersion's fringes their full colour.
+    // With dispersion, the page is displaced three times at three scales
+    // (set by #updateRefractionMap), one colour channel is kept from each,
+    // and the three are summed back into one image. Each keeps the page's
+    // alpha, which is 1 over an opaque page, so the sum stays 1.
     // The feComposite masks the output with the map's alpha, which is the silhouette.
+    const D = REFRACTION.dispersion;
+    const disp = (k: number, result: string) =>
+      `<feDisplacementMap in="tinted" in2="map" scale="0" data-k="${k}"
+                          xChannelSelector="R" yChannelSelector="G" result="${result}" />`;
+    // A colour matrix passing channel `ch` (0 = R, 1 = G, 2 = B) and alpha,
+    // zeroing the other two.
+    const keep = (ch: number, from: string, result: string) => {
+      const rows = [0, 1, 2, 3].map((i) =>
+        [0, 1, 2, 3, 4]
+          .map((j) => (j === i && (i === ch || i === 3) ? 1 : 0))
+          .join(" "),
+      );
+      return `<feColorMatrix in="${from}" type="matrix" values="${rows.join("  ")}" result="${result}" />`;
+    };
+    const bend =
+      D > 0
+        ? `${disp(1 - D, "dispR")}
+          ${disp(1, "dispG")}
+          ${disp(1 + D, "dispB")}
+          ${keep(0, "dispR", "chR")}
+          ${keep(1, "dispG", "chG")}
+          ${keep(2, "dispB", "chB")}
+          <feComposite in="chR" in2="chG" operator="arithmetic" k2="1" k3="1" result="chRG" />
+          <feComposite in="chRG" in2="chB" operator="arithmetic" k2="1" k3="1" result="refracted" />`
+        : disp(1, "refracted");
     svg.innerHTML = `
       <defs>
         <filter id="${REFRACTION_FILTER_ID}" x="0" y="0" width="${size}" height="${size}"
                 filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
           <feImage x="0" y="0" width="${size}" height="${size}" result="map" />
-          <feDisplacementMap in="SourceGraphic" in2="map" scale="0"
-                             xChannelSelector="R" yChannelSelector="G" result="refracted" />
-          <feGaussianBlur in="refracted" stdDeviation="${REFRACTION.frostBlur}" result="frosted" />
+          <feGaussianBlur in="SourceGraphic" stdDeviation="${preBendBlur(this.frost)}" result="frosted" />
           <feColorMatrix in="frosted" type="saturate" values="${REFRACTION.frostSaturate}" result="tinted" />
-          <feComposite in="tinted" in2="map" operator="in" />
+          ${bend}
+          <feGaussianBlur in="refracted" stdDeviation="${REFRACTION.frostBlurPost}" result="smoothed" />
+          <feComponentTransfer in="smoothed" result="toned">
+            <feFuncR type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
+            <feFuncG type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
+            <feFuncB type="linear" slope="${REFRACTION.toneSlope}" intercept="${REFRACTION.toneOffset}" />
+          </feComponentTransfer>
+          <feComposite in="toned" in2="map" operator="in" />
         </filter>
       </defs>
     `;
@@ -366,11 +556,144 @@ export class GlassEffect {
       maxDisp,
       size,
       feImage: svg.querySelector("feImage"),
-      feDisp: svg.querySelector("feDisplacementMap"),
+      feFrost: svg.querySelector("feGaussianBlur"),
+      feDisp: [...svg.querySelectorAll("feDisplacementMap")].map((el) => ({
+        el,
+        k: Number(el.dataset.k),
+      })),
       sig: "",
       scaleSet: false,
     };
     this.wrapper.dataset.glassRefract = "on";
+  }
+
+  /**
+   * Refraction where the backdrop filter can only frost (Safari, Firefox):
+   * the WebGL pass draws the whole interior from a copy of the page behind
+   * the ball (backdrop_capture.ts), bent along the same bezel and frosted
+   * in the shader, and the backdrop layer is off (data-glass-refract
+   * "capture" in liquid_glass.css). One source for the whole ball: a bent
+   * rim from the copy around the live frost left a ring where the two
+   * met, as no two pipelines agree to the level (Safari even frosts in the
+   * display's encoding, not sRGB). The cost is that what the copy leaves
+   * out — the text selection, a stroke being drawn — doesn't show through
+   * the ball. The copy is refreshed on whatever can move the page under a
+   * resting ball — scrolling, wheel and touch gestures, resizes, page
+   * renders, overlay marks added or restyled (and every frame while one
+   * fades) — and by every animation frame in which the ball itself moved.
+   */
+  #mountCapture() {
+    const { lut, maxDisp } = buildBezelLUT(REFRACTION);
+    if (!(maxDisp > 0)) return;
+    this.renderer.setRefraction({
+      lut,
+      bezelWidth: REFRACTION.bezelWidth,
+      frost: [FROST.saturate, FROST.contrast, FROST.brightness],
+      dispersion: REFRACTION.dispersion,
+    });
+    this.capture = new BackdropCapture({
+      onOverlayChange: this._onCaptureTrigger,
+      onLayoutChange: this._onLayoutChange,
+    });
+    this.#captureDirty = true;
+
+    const opts = { capture: true, passive: true };
+    window.addEventListener("scroll", this._onCaptureTrigger, opts);
+    window.addEventListener("wheel", this._onCaptureTrigger, opts);
+    window.addEventListener("touchmove", this._onCaptureTrigger, opts);
+    window.addEventListener("resize", this._onCaptureTrigger, opts);
+    this._toneObserver.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-tone"],
+    });
+    this.wrapper.dataset.glassRefract = "capture";
+  }
+
+  /**
+   * Something behind the ball may have changed: re-capture on the next
+   * frames. While the goo animates, its own loop renders them.
+   */
+  #kickCapture() {
+    if (!this.capture) return;
+    this.#captureDirty = true;
+    this.#captureFrames = CAPTURE_TRAIL_FRAMES;
+    if (this.#captureRaf !== null) return;
+    const tick = () => {
+      this.#captureRaf = null;
+      if (!this.capture) return;
+      this.#captureDirty = true;
+      if (this.rafId === null) this.#renderFrame();
+      // That frame's copy may have kicked again (an overlay mid-transition)
+      // and so scheduled the next tick already.
+      if (this.#captureRaf === null && --this.#captureFrames > 0) {
+        this.#captureRaf = requestAnimationFrame(tick);
+      }
+    };
+    this.#captureRaf = requestAnimationFrame(tick);
+  }
+
+  /**
+   * The pages were laid out again (a zoom, a pane resize): copy them now and
+   * redraw, in the frame they change, so this frame doesn't go out with a
+   * copy an earlier frame callback took of the layout before. The drag
+   * loop's claim on the next copy is left as it was.
+   */
+  #syncCapture() {
+    if (!this.enabled || !this.capture) return;
+    this.#captureDirty = true;
+    const synced = this.#dragSynced;
+    this.#dragSynced = false;
+    if (this.#updateCapture()) this.#renderFrame();
+    this.#dragSynced = synced;
+  }
+
+  /**
+   * Re-capture the backdrop when it changed or the ball moved over it.
+   *
+   * @returns Whether a new copy was taken.
+   */
+  #updateCapture(): boolean {
+    const rect = this.gooContainer.getBoundingClientRect();
+    if (!rect.width) return false;
+    const k = rect.width / CONTAINER_SIZE;
+    const box = {
+      left: rect.left - MARGIN * k,
+      top: rect.top - MARGIN * k,
+      size: (CONTAINER_SIZE + MARGIN * 2) * k,
+    };
+    // Off screen (auto-hidden): nothing to see, so nothing to copy.
+    if (
+      box.left >= innerWidth ||
+      box.top >= innerHeight ||
+      box.left + box.size <= 0 ||
+      box.top + box.size <= 0
+    ) {
+      return false;
+    }
+    const dpr = this.renderer.dpr;
+    const sig = `${box.left},${box.top},${box.size},${dpr}`;
+    if (!this.#captureDirty && sig === this.#captureSig) return false;
+    this.#captureDirty = false;
+    this.#captureSig = sig;
+    this.capture.capture(box, dpr);
+    // An overlay fading under the ball: keep copying until it settles.
+    if (this.capture.animating) this.#kickCapture();
+    try {
+      this.renderer.uploadBackdrop(this.capture.canvas);
+    } catch (err) {
+      // A cross-origin wallpaper without CORS taints the copy for good.
+      // Start over without images: the rim then bends the page alone.
+      console.warn("[hover] glass backdrop unreadable, dropping images", err);
+      this.capture.dispose();
+      this.capture = new BackdropCapture({
+        images: false,
+        onOverlayChange: this._onCaptureTrigger,
+        onLayoutChange: this._onLayoutChange,
+      });
+      this.#captureDirty = true;
+    }
+    return true;
   }
 
   /**
@@ -397,12 +720,26 @@ export class GlassEffect {
     r.feImage.setAttribute("href", map.url);
     if (!r.scaleSet) {
       r.scaleSet = true;
-      r.feDisp.setAttribute("scale", String(map.scale));
+      for (const { el, k } of r.feDisp) {
+        el.setAttribute("scale", String(map.scale * k));
+      }
     }
   }
 
   #unmount() {
     this.#stopLoop();
+    if (this.#captureRaf !== null) cancelAnimationFrame(this.#captureRaf);
+    this.#captureRaf = null;
+    this.capture?.dispose();
+    this.capture = null;
+    this.#captureSig = "";
+    this.#dragSynced = false;
+    const opts = { capture: true };
+    window.removeEventListener("scroll", this._onCaptureTrigger, opts);
+    window.removeEventListener("wheel", this._onCaptureTrigger, opts);
+    window.removeEventListener("touchmove", this._onCaptureTrigger, opts);
+    window.removeEventListener("resize", this._onCaptureTrigger, opts);
+    this._toneObserver.disconnect();
     this.ball?.removeEventListener("pointermove", this._onHoverMove);
     this.ball?.removeEventListener("pointerenter", this._onHoverEnter);
     this.ball?.removeEventListener("pointerleave", this._onHoverLeave);
@@ -424,6 +761,7 @@ export class GlassEffect {
     this.refraction = null;
     delete this.wrapper.dataset.glassRefract;
     delete this.wrapper.dataset.glassText;
+    this.wrapper.style.removeProperty("--glass-frost");
     this.pageDisplay = null;
     this.textLight = null;
     this.lastSampleX = null;
@@ -445,6 +783,7 @@ export class GlassEffect {
   destroy() {
     this.setEnabled(false);
     this._unsubBallStyle();
+    this._unsubFrost();
     this._unsubWallpaperReady();
   }
 
@@ -488,6 +827,24 @@ export class GlassEffect {
     this.state.setDragging(false);
     this.glow.setPressed(false);
     this.#wake();
+  }
+
+  /**
+   * DragController calls this from its rAF callback once that frame's writes
+   * (the goo's drag transform, the drag scroll) are in. Its callback runs
+   * after this effect's tick, so the tick's copy is a frame behind what the
+   * frame paints: the glass shows the page where it was, not where the page
+   * around it is (measured: 38px behind in a fast drag scroll). Taking the
+   * copy here puts it on the painted frame, and the next tick leaves it be.
+   *
+   * @param wrote The drag moved the goo or scrolled the page this frame.
+   */
+  afterDragWrites(wrote: boolean) {
+    if (!this.enabled || !this.capture) return;
+    if (wrote) this.#captureDirty = true;
+    this.#dragSynced = false;
+    if (this.#updateCapture()) this.#renderFrame();
+    this.#dragSynced = true;
   }
 
   /** Click bounce. */
@@ -534,6 +891,13 @@ export class GlassEffect {
   #renderFrame() {
     if (!this.renderer) return;
     const s = this.state.sample();
+    if (this.capture) {
+      // Mid-drag, the drag loop takes the copy after its writes; one taken
+      // here would be a frame stale. Only one frame's pass: if the loop
+      // stops (a jump), the tick takes the copy again.
+      if (this.#dragSynced) this.#dragSynced = false;
+      else this.#updateCapture();
+    }
     this.renderer.render(s, this.style, this.glow.sample());
     this.#updateTextColor(false);
 
@@ -542,6 +906,8 @@ export class GlassEffect {
       this.#updateRefractionMap(s);
       return;
     }
+    // Capture mode: the canvas draws the interior; the backdrop layer is off.
+    if (this.capture) return;
 
     // Fallback frost shaping: trace the clip from the same smooth-min
     // field the shader draws, so the taper gets frosted too (an analytic
@@ -583,6 +949,8 @@ export class GlassEffect {
         night: night ? 1 : 0,
       };
     }
+    // A night-mode flip swaps the body background and the pages' paper.
+    this.#captureDirty = true;
     this.#renderFrame();
     // Night-mode flip inverts the page canvases; force a fresh read so the
     // digits recolor even if the ball hasn't moved.
@@ -692,28 +1060,9 @@ function sampleBackdropLuminance(x: number, y: number, night: boolean) {
   return sampleWallpaperLuminance(x, y);
 }
 
-// Wallpaper image cache: the loaded <img> plus a scratch canvas to read it.
-// Keyed by the resolved url so a wallpaper change reloads on the next sample.
-let _wpUrl: string | null = null;
-let _wpImg: HTMLImageElement | null = null;
-let _wpReady = false;
+// Scratch canvas the wallpaper is read through (the image itself is cached by
+// backdrop_capture.ts, which also paints it under the captured rim).
 let _wpScratch: HTMLCanvasElement | null = null;
-// Notified when a wallpaper image finishes decoding, so a resting ball can
-// recolor once the pixels are actually readable (the sample that triggered the
-// load returned null and used the fallback).
-const _wpReadyListeners = new Set<() => void>();
-
-/**
- * Subscribe to wallpaper-decode-complete.
- *
- * @returns unsubscribe
- */
-export function onWallpaperReady(fn: () => void): () => void {
-  _wpReadyListeners.add(fn);
-  return () => {
-    _wpReadyListeners.delete(fn);
-  };
-}
 
 /**
  * Displayed luminance (0..1) of the body wallpaper under a viewport point, or
@@ -728,27 +1077,16 @@ function sampleWallpaperLuminance(x: number, y: number) {
   const bg = getComputedStyle(document.body).backgroundImage;
   const m = bg && bg.match(/url\((?:"|')?(.*?)(?:"|')?\)/);
   if (!m) return null; // gradient default / no image (also night-mode hidden)
-  const url = m[1];
-
-  if (url !== _wpUrl) {
-    _wpUrl = url;
-    _wpReady = false;
-    _wpImg = new Image();
-    _wpImg.crossOrigin = "anonymous"; // blob:/extension urls are same-origin
-    _wpImg.onload = () => {
-      _wpReady = true;
-      _wpReadyListeners.forEach((fn) => fn());
-    };
-    _wpImg.src = url;
-    return null; // not decoded yet — caller uses its fallback this frame
-  }
-  if (!_wpReady || !_wpImg.naturalWidth) return null;
+  // Null while it decodes — the caller uses its fallback this frame, and
+  // onWallpaperReady asks again.
+  const img = wallpaperImage(m[1]);
+  if (!img) return null;
 
   // cover: scale so the image fills the viewport, centered.
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const nw = _wpImg.naturalWidth;
-  const nh = _wpImg.naturalHeight;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
   const scale = Math.max(vw / nw, vh / nh);
   const ix = (x - (vw - nw * scale) / 2) / scale;
   const iy = (y - (vh - nh * scale) / 2) / scale;
@@ -762,11 +1100,18 @@ function sampleWallpaperLuminance(x: number, y: number) {
   _wpScratch.height = S;
   try {
     const ctx = _wpScratch.getContext("2d", { willReadFrequently: true })!;
-    ctx.drawImage(_wpImg!, sx, sy, S, S, 0, 0, S, S);
+    ctx.drawImage(img, sx, sy, S, S, 0, 0, S, S);
     return averageLuminance(ctx.getImageData(0, 0, S, S).data);
   } catch {
     return null; // tainted (cross-origin without CORS)
   }
+}
+
+/** A frost value from storage or a slider, made safe to render. */
+function clampFrost(px: number): number {
+  if (!Number.isFinite(px)) return 1;
+  const { min, max } = GLASS_FROST_RANGE;
+  return Math.min(Math.max(px, min), max);
 }
 
 /** Mean Rec.601 luminance (0..1) of an RGBA pixel buffer. */

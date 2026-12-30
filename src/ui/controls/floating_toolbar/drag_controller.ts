@@ -210,15 +210,22 @@ export class DragController {
       }
 
       // 2. Apply transform
+      let moved = false;
       if (this._pendingTransform !== null) {
         this.gooContainer.style.transform = this._pendingTransform;
         this._pendingTransform = null;
+        moved = true;
       }
 
       // 3. Apply scroll
       if (this.currentScrollVelocity !== 0 && this.dragMode === "vertical") {
         this.getPane().scroller.scrollTop += this.currentScrollVelocity;
+        moved = true;
       }
+
+      // The glass copies the page behind the ball (Safari/Firefox); it must
+      // see this frame's writes, which land after its own rAF tick.
+      this.glassEffect?.afterDragWrites(moved);
 
       // 4. Check jump zones (reads layout, but after all writes)
       if (this._pendingJumpClientY !== null) {

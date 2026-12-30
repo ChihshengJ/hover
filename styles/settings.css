@@ -518,9 +518,27 @@
   display: block;
 }
 
-.settings-toggle-row.glass-locked .settings-toggle-switch {
+.settings-toggle-row.glass-locked .settings-toggle-switch,
+.settings-toggle-row.glass-locked .settings-slider-control {
   opacity: 0.4;
   pointer-events: none;
+}
+
+/* A toggle row whose control is a slider (Glass Frost): the same card, with
+   the slider where the switch would be. glass-locked here
+   means the reverse of the toggles above it: the slider only applies while
+   glass is on, so it locks while glass is off. */
+.settings-slider-row {
+  gap: 16px;
+}
+
+.settings-slider-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 140px;
+  flex-shrink: 0;
+  transition: opacity 0.2s ease;
 }
 
 .settings-toggle-switch {

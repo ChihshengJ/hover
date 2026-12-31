@@ -46,6 +46,10 @@ export class GlassRenderer {
   refraction: RefractionParams | null = null;
   /** Frost sigma for the captured backdrop, CSS px; see setFrost(). */
   frost = 1;
+  /** Scale of the soft lengths; see setSoftScale(). */
+  soft = 1;
+  /** Even outline instead of the side one; see setEvenRing(). */
+  ring = false;
   #backdropTex: WebGLTexture | null = null;
   #lutTex: WebGLTexture | null = null;
   /** Whether the backdrop texture holds an upload since the last context setup. */
@@ -132,6 +136,8 @@ export class GlassRenderer {
       "u_grad",
       "u_night",
       "u_glow",
+      "u_soft",
+      "u_ring",
       "u_refract",
       "u_backdrop",
       "u_lut",
@@ -221,6 +227,23 @@ export class GlassRenderer {
     this.#hasBackdrop = false;
   }
 
+  /**
+   * Scale the soft parts of the edge, the rim glow's depth and the shadows'
+   * offset and blur, for a shape smaller than the ball (1 is the ball). The
+   * crisp hairline and outline stay a fixed width.
+   */
+  setSoftScale(k: number) {
+    this.soft = Math.max(0.01, k);
+  }
+
+  /**
+   * Draw the dark outline as a faint ring all the way round instead of only
+   * at the sides (EDGE_RING in glass_shaders.ts). For the tool buttons.
+   */
+  setEvenRing(on: boolean) {
+    this.ring = on;
+  }
+
   /** Blur of the captured backdrop, CSS px (Gaussian sigma); 0 is none. */
   setFrost(sigma: number) {
     this.frost = Math.max(0, sigma);
@@ -275,6 +298,8 @@ export class GlassRenderer {
     gl.uniform3fv(u.u_tintB, style.tintB);
     gl.uniform2fv(u.u_grad, style.grad);
     gl.uniform1f(u.u_night, style.night);
+    gl.uniform1f(u.u_soft, this.soft);
+    gl.uniform1f(u.u_ring, this.ring ? 1 : 0);
     if (glow) {
       gl.uniform3f(u.u_glow, glow.x, glow.y, glow.intensity);
     } else {

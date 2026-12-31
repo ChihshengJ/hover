@@ -70,15 +70,15 @@
   z-index: 0;
   /* Contrast then brightness is the CSS spelling of out = in + offset:
      brightness = 1 + 2 * REFRACTION.toneOffset, contrast = 1 / brightness
-     (FROST in glass_effect.ts derives the shader's numbers the same way).
+     (FROST in glass_material.ts derives the shader's numbers the same way).
      Restate them here when toneOffset changes. Chromium replaces this with
      the refraction filter below. It stays as the frost of last resort,
      where neither refraction mounts. --glass-frost is the frost setting,
      set by GlassEffect. */
-  backdrop-filter: blur(var(--glass-frost, 1px)) saturate(80%) contrast(0.8446)
-    brightness(1.184);
+  backdrop-filter: blur(var(--glass-frost, 1px)) saturate(80%) contrast(0.8696)
+    brightness(1.15);
   -webkit-backdrop-filter: blur(var(--glass-frost, 1px)) saturate(80%)
-    contrast(0.8446) brightness(1.184);
+    contrast(0.8696) brightness(1.15);
 }
 
 /* Keep the tool buttons out of the glass: backdrop-filter captures
@@ -141,7 +141,10 @@
    Glass tool buttons
    ================================
    Buttons keep their DOM, expand animation and hit-testing; only the
-   material changes. Simple circles, so plain backdrop-filter suffices. */
+   material changes. The two rules below are the buttons' look only until
+   GlassButtons mounts (or where it can't: no WebGL2 for it), a plain
+   frosted circle. Once it has, data-glass-buttons on the wrapper hands them
+   the ball's glass (next section). */
 
 [data-glass="on"] .tool-btn {
   background: rgba(255, 255, 255, 0.3);
@@ -161,6 +164,49 @@
     inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.2),
     inset 0 0 12px rgba(255, 255, 255, 0.08),
     0 4px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* The ball's glass on the buttons (glass_buttons.ts). The canvas child
+   draws the tint, the lit rim and the shadow, so the fill and the
+   box-shadow rims above are dropped. The page behind is bent per engine,
+   like the ball's: by the button's own SVG filter on Chromium ("refract"),
+   in the canvas from a copy of the page on Safari and Firefox ("capture",
+   so the live frost is off), or by the ball's fallback frost ("frost").
+   The night selector restates the reset so it outranks the night rule
+   above on specificity, not on order; it leaves backdrop-filter alone, or
+   it would outrank the per-engine rules below too. */
+[data-glass-buttons] .tool-btn,
+.night-mode [data-glass-buttons] .tool-btn {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-glass-buttons] .tool-btn {
+  backdrop-filter: blur(var(--glass-frost, 1px)) saturate(80%) contrast(0.8696)
+    brightness(1.15);
+  -webkit-backdrop-filter: blur(var(--glass-frost, 1px)) saturate(80%)
+    contrast(0.8696) brightness(1.15);
+}
+
+[data-glass-buttons="refract"] .tool-btn {
+  backdrop-filter: url(#hover-glass-button-refraction);
+  -webkit-backdrop-filter: url(#hover-glass-button-refraction);
+}
+
+[data-glass-buttons="capture"] .tool-btn {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Same sizing rule as .glass-canvas: a canvas is a replaced element, so it
+   needs its CSS box spelled out. Under the icon (.inner stacks above). */
+[data-glass-buttons] .glass-btn-canvas {
+  position: absolute;
+  inset: -16px; /* keep in sync with MARGIN in glass_buttons.ts */
+  width: 72px; /* BUTTON_SIZE + 2 * MARGIN */
+  height: 72px;
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* The "Theme-colored Buttons" setting has no effect here by design: glass is
@@ -201,8 +247,10 @@
    themselves (attachGlassState), which is why every selector below is
    `[data-glass="on"].jump-…` rather than a descendant selector.
 
-   The material is the tool buttons' verbatim: same fill, same rim insets,
-   same frost. Plain backdrop-filter on all three engines — no refraction
+   The material is the tool buttons' pre-glass fallback (the frosted circle
+   above, before GlassButtons mounts): same fill, same rim insets, same
+   frost. It is not yet the ball's glass the buttons now wear (see "The
+   tool buttons" in docs/liquid_glass.md). Plain backdrop-filter on all three engines — no refraction
    path, no WebGL — so Safari, Firefox and Chromium render it identically.
    Only the shape differs (a pill instead of a circle), so the popup reads as
    the same family of objects as the buttons it sits beside.

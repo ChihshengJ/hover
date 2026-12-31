@@ -48,6 +48,8 @@ uniform vec3  u_tintB;
 uniform vec2  u_grad;   // unit direction of the tint gradient, y-down
 uniform float u_night;  // 0 = day, 1 = night
 uniform vec3  u_glow;   // pointer glow: center x, y (CSS px), intensity 0..1
+uniform float u_soft;   // scale of the soft lengths (glow depth, shadows): 1 for the ball
+uniform float u_ring;   // 0: dark outline at the sides (the ball); 1: an even ring (the tool buttons)
 
 // The interior from a captured backdrop (Safari/Firefox; 0 on Chromium).
 uniform float     u_refract;
@@ -59,23 +61,44 @@ uniform float     u_disperse; // dispersion: R bends by 1 - this, B by 1 + this 
 uniform float     u_blur;     // frost sigma, CSS px (the liquid_glass_frost setting)
 
 // ── Edge-rim knobs. Tunable. ────────────────────────────────────────
-// Measured on Apple's clear glass: the highlight is added to the backdrop
-// (not blended over it), lit along the vertical axis (top and bottom
-// edges equally, nothing at the sides), and has two parts: a hairline in
-// the outer px and a glow that fades over a few px inward.
+// Fitted to a round button in macOS Control Center (32pt), which reads
+// rounder than SwiftUI's .clear glass: the same bright hairline, a little
+// dimmer, and a dark outline that wraps further round the sides. The
+// highlight is added to the backdrop (not blended over it), lit along the
+// vertical axis, and has two parts: a hairline in the outer px and a glow
+// that fades over a few px inward. At the sides a dark outline sits just
+// outside the edge instead. Apple's rim is the same in px at every size
+// (measured from 14 to 60pt), but on the 20px tool buttons a glow and a
+// shadow sized for the ball shade the top and bottom far enough in to read
+// as a circle stretched vertically. So the soft lengths (the glow's depth,
+// both shadows' offset and blur) are scaled by u_soft, the shape's radius
+// over the ball's; the crisp hairline and outline stay fixed in px.
 // Glow: peak gain at the edge, and its exponential fade depth, px.
-const float RIM_GLOW       = 0.26;
-const float RIM_GLOW_DEPTH = 2.1;
+const float RIM_GLOW       = 0.17;
+const float RIM_GLOW_DEPTH = 2.6;
 // Hairline: extra gain and width, px.
-const float RIM_HAIR       = 0.3;
-const float RIM_HAIR_W     = 1.0;
-// Angular falloff away from the light axis, as |normal.y|^pow: the glow is
-// tight around the top and bottom, the hairline reaches further round.
-const float RIM_GLOW_POW   = 8.0;
-const float RIM_HAIR_POW   = 2.5;
-// Dark hairline on the left and right edges, |normal.x|^pow, black.
-const float EDGE_DARK      = 0.35;
-const float EDGE_DARK_POW  = 4.0;
+const float RIM_HAIR       = 0.34;
+const float RIM_HAIR_W     = 1.4;
+// Angular falloff away from the light axis, as |normal.y|^pow. The glow is
+// tight around the top and bottom; the hairline wraps most of the way round
+// (about 60% as bright 45 degrees off the axis). Bright caps on dim sides
+// read as a circle stretched vertically, so the wrap and the outline below
+// are what keep a small circle looking round.
+const float RIM_GLOW_POW   = 12.0;
+const float RIM_HAIR_POW   = 1.4;
+// Dark outline at the left and right edges, |normal.x|^pow, black: its
+// opacity, and its width in device px (outside the edge, so it widens the
+// silhouette a touch at the sides, as Apple's does). Kept at the .clear fit:
+// Control Center's wraps further up the sides, which reads too heavy here.
+const float EDGE_DARK      = 0.3;
+const float EDGE_DARK_W    = 1.0;
+const float EDGE_DARK_POW  = 3.3;
+// The tool buttons' outline instead (u_ring = 1): the same band, even all
+// the way round. On a white page a button's bright top and bottom vanish
+// into the paper, and dark sides alone read as ")(", a circle stretched
+// vertically; a faint even ring marks the circle the same in every
+// direction. About half the side outline's strength, so the edge stays light.
+const float EDGE_RING      = 0.22;
 // Body tint opacity (the user's ball gradient). Apple's glass has none, so
 // it stays faint; REFRACTION.toneOffset makes up the rest of the lift.
 const float BODY_ALPHA_DAY   = 0.05;
@@ -217,8 +240,10 @@ void main() {
   // field's local scale, and the raw value stays finite at the interior
   // point where the two circles' gradients cancel (|grad| -> 0). The
   // normalized distance blows up there, and fwidth of it with it, which
-  // would punch a soft hole through the middle of the bridge.
-  float aa = max(fwidth(fg.z), 0.001);
+  // would punch a soft hole through the middle of the bridge. The ramp is
+  // one device px wide (half of fwidth each way), as crisp as Apple's edge;
+  // a wider one smears the side outline into the page.
+  float aa = max(0.5 * fwidth(fg.z), 0.001);
   float body = smoothstep(aa, -aa, fg.z);
 
   // Everything below spends the distance as an absolute length in px, so it
@@ -231,22 +256,27 @@ void main() {
 
   // Elevation shadow, only visible outside the body. The two layers combine
   // as stacked shadows do: each covers what the other left.
-  float contact = blurredCoverage(fieldDist(p - vec2(0.0, SHADOW_CONTACT_Y)),
-                                  SHADOW_CONTACT_SIGMA)
+  float contact = blurredCoverage(fieldDist(p - vec2(0.0, SHADOW_CONTACT_Y * u_soft)),
+                                  SHADOW_CONTACT_SIGMA * u_soft)
                 * mix(SHADOW_CONTACT_DAY, SHADOW_CONTACT_NIGHT, u_night);
-  float key = blurredCoverage(fieldDist(p - vec2(0.0, SHADOW_KEY_Y)),
-                              SHADOW_KEY_SIGMA)
+  float key = blurredCoverage(fieldDist(p - vec2(0.0, SHADOW_KEY_Y * u_soft)),
+                              SHADOW_KEY_SIGMA * u_soft)
             * mix(SHADOW_KEY_DAY, SHADOW_KEY_NIGHT, u_night);
-  float shadow = (1.0 - body) * (1.0 - (1.0 - contact) * (1.0 - key));
 
-  // Rim: glow + hairline around the vertical light axis, and a dark
-  // hairline around the horizontal one. e is the depth inside, px.
+  // Dark outline: a band EDGE_DARK_W device px wide just outside the edge,
+  // around the horizontal axis. It covers the page like the shadow does.
+  float outer = smoothstep(aa, -aa, fg.z - EDGE_DARK_W / u_dpr * gm);
+  float outline = max(outer - body, 0.0)
+                * mix(EDGE_DARK * pow(abs(g.x), EDGE_DARK_POW), EDGE_RING, u_ring);
+  float shadow = 1.0 - (1.0 - (1.0 - body) * (1.0 - (1.0 - contact) * (1.0 - key)))
+                     * (1.0 - outline);
+
+  // Rim: glow + hairline around the vertical light axis. e is the depth
+  // inside, px.
   float e = max(-d, 0.0);
   float vert = abs(g.y);
-  float rim = RIM_GLOW * exp(-e / RIM_GLOW_DEPTH) * pow(vert, RIM_GLOW_POW)
+  float rim = RIM_GLOW * exp(-e / (RIM_GLOW_DEPTH * u_soft)) * pow(vert, RIM_GLOW_POW)
             + RIM_HAIR * smoothstep(RIM_HAIR_W, 0.0, e) * pow(vert, RIM_HAIR_POW);
-  float edgeDark = EDGE_DARK * smoothstep(RIM_HAIR_W, 0.0, e)
-                 * pow(abs(g.x), EDGE_DARK_POW);
 
   // Glass body tint from the user's ball gradient, kept translucent.
   float gc = clamp(0.5 + dot(p - u_ball.xy, u_grad) / (2.0 * u_ball.z), 0.0, 1.0);
@@ -255,10 +285,9 @@ void main() {
   float bodyAlpha = mix(BODY_ALPHA_DAY, BODY_ALPHA_NIGHT, u_night);
   vec3 rimColor = mix(vec3(1.0), vec3(0.75, 0.82, 0.95), u_night);
 
-  // The rim adds light without covering the backdrop (alpha untouched);
-  // the dark hairline only covers it.
+  // The rim adds light without covering the backdrop (alpha untouched).
   vec3 col = tint * bodyAlpha + rimColor * rim;
-  float alpha = clamp(bodyAlpha + edgeDark, 0.0, 1.0);
+  float alpha = bodyAlpha;
 
   // Pointer-tracking specular glow. Follows the cursor over the surface
   // (faint on hover, bright on press); the body multiply at output masks

@@ -23,9 +23,9 @@ Strip away the mystique: a fragment shader is a tiny function that the GPU runs 
 
 Ours does four cheap things per pixel:
 
-1. Am I inside? Evaluate the SDF. Use smoothstep (a soft threshold) around zero so the edge fades over ~1px instead of stair-stepping — that's the anti-aliasing.
+1. Am I inside? Evaluate the SDF. Use smoothstep (a soft threshold) around zero so the edge fades over one device pixel instead of stair-stepping — that's the anti-aliasing. Keep it that narrow: Apple's edge is crisp, and a wider ramp smears the side outline into the page.
 2. Tint. Inside pixels get your ball gradient color at very low opacity, so the glass has a hint of body.
-3. Edge rim. Take the SDF's gradient — which direction is "outward" from here. Near the edge, add light: a hairline in the outer px plus a glow fading over a few px inward, both strongest where outward points straight up or down, nothing at the sides. The left and right edges get a dark hairline instead. The rim adds to the backdrop rather than covering it. Shape and gains are measured from SwiftUI's `.glassEffect(.clear)` (see "Matching Apple's glass" below).
+3. Edge rim. Take the SDF's gradient — which direction is "outward" from here. Near the edge, add light: a hairline in the outer px plus a glow fading over a few px inward, both strongest where outward points straight up or down. The glow stays close to the top and bottom; the hairline wraps most of the way round, fading toward the sides. The left and right edges get a dark one-device-pixel outline instead, just *outside* the edge. The rim adds to the backdrop rather than covering it. Shape and gains are measured from SwiftUI's `.glassEffect(.clear)`, with the highlight dimmed to match a round button in macOS Control Center (see "Matching Apple's glass" below).
 4. Shadow. Outside the body, ask the SDF how far this pixel is from the edge and turn that into the coverage of the silhouette blurred by a Gaussian (`blurredCoverage`, a logistic approximation of the normal CDF). Two such layers stack: a tight contact shadow hugging the rim and a soft key shadow asked a few pixels up, so it falls below the ball. A drop shadow for free, with no blur pass. Apple's `.clear` has none; this is what separates the ball from a flat page (see "Tuning the look").
 
 Because everything derives from the SDF, when the blob stretches out, tint, rim and shadow all stretch with it. no shapes to update — the formula's inputs changed, and every pixel re-answers.
@@ -58,11 +58,11 @@ Before, the visible outline came from a clip-path buionstruction (Bézier arcs a
 
 `computeDisplacementField` (`refraction_map.ts`) writes one RGBA pixel per map pixel:
 
-| Channel | Meaning |
-| ------- | ------- |
-| R, G | Displacement, `128 + 127 * component / maxDisp`. 128 is no shift. |
-| B | Unused, always 0. |
-| A | Body coverage: 1 inside the goo, 0 outside, a 1.5 px anti-aliased ramp at the edge. The filter's `feComposite in` masks its output with it. |
+| Channel | Meaning                                                                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| R, G    | Displacement, `128 + 127 * component / maxDisp`. 128 is no shift.                                                                           |
+| B       | Unused, always 0.                                                                                                                           |
+| A       | Body coverage: 1 inside the goo, 0 outside, a 1.5 px anti-aliased ramp at the edge. The filter's `feComposite in` masks its output with it. |
 
 - **The vector field.** Pixels beyond the edge slack (`CLIP_SLACK`) or deeper than the bezel band stay neutral. Inside the band the vector is the bezel LUT at that depth, along the inward SDF gradient. With `bezelWidth` equal to the shape's inradius the band covers the whole interior: a full dome, nothing flat.
 - **The mask is the silhouette.** In refract mode there is no CSS clip-path. The Bézier outline and the smooth-min field disagree at the bridge taper, and a clip would carve refraction-free slivers out of it. The mask is the field itself, so the frost can never extend past or fall short of the refracting shape.
@@ -82,16 +82,22 @@ One math function defines the goo. The GPU canvas asks it per-pixel to paint wha
 
 ## Matching Apple's glass
 
-The REFRACTION constants and the shader's rim knobs are fitted to SwiftUI's `.glassEffect(.clear, in: Circle())` on a 70pt circle (macOS 27). The method: render the native circle over flat grays and over gray ramps in x and y, capture the window, and invert. The flat grays give the tone (out = 0.954·in + 0.127, linear in sRGB), and the ramps give, per output pixel, the backdrop point it samples. Run our page through the same captures in headless Chrome and compare.
+The REFRACTION constants and the shader's rim knobs are fitted to SwiftUI's `.glassEffect(.clear, in: Circle())` on a 70pt circle (macOS 27). The rim was refitted later, first to `.clear` at 20pt and 60pt, then to a Control Center button (see "The rim" below). The method: render the native circle over flat grays and over gray ramps in x and y, capture the window, and invert. The flat grays give the tone (out = 0.954·in + 0.127, linear in sRGB), and the ramps give, per output pixel, the backdrop point it samples. Run our page through the same captures in headless Chrome and compare.
 
 What Apple's clear glass does:
 
 - **Refraction.** Inward displacement lives in a band about 18pt wide at the rim. It scales with the radius (about R·(1 − e/24)^3.5, with e the depth in pt) and reaches nearly R at the edge. The outermost pixels therefore show a mirrored, squeezed copy of the middle, and the middle is unbent. The squircle bezel (width 26, height 30, thickness 10, n = 2) reproduces the curve to within 0.4px.
 - **Frost.** A blur of about 1pt, applied before the bend; saturation about 0.8.
-- **Rim.** Additive light along the vertical axis (about +0.5 at the edge, with a glow that falls off as exp(−e/2.1)), plus a dark hairline at the left and right edges. It looks the same in light and dark appearance.
+- **Rim (`.clear`).** Additive light along the vertical axis: a hairline in the outer 1.5pt that wraps most of the way round (about half as bright 45° off the axis), and a glow that falls off as exp(−e/2.4) and stays near the top and bottom. At the left and right a dark outline, one device pixel wide and about 43% black, sits just *outside* the shape, so the silhouette is a pixel wider than tall there. The edge itself is crisp: one device pixel of anti-aliasing. All of it is the same in px at every size (measured at 14, 20, 35 and 60pt), and it looks the same in light and dark appearance.
 - **Shadow.** None on `.clear`; a barely visible one on `.regular`.
 
 `.regular` is the same lens under a much heavier white veil (out ≈ 0.48·in + 0.52), with the refraction mostly washed out.
+
+The rim decides whether a small circle reads as round. Bright caps at the top and bottom over soft, dim sides read as a circle stretched vertically, which is how the tool buttons first looked. Measuring it in rings of one device pixel, angle by angle, at the edge and just outside it, showed that an earlier fit that sampled only inside the edge had missed the outside outline, kept the hairline too close to the vertical axis and the edge too soft.
+
+#### The rim: Control Center rather than `.clear`
+
+The shipped highlight is fitted to a round button in macOS Control Center (32pt, captured at 2×), which reads rounder than `.clear`. Its bright hairline has the same shape as `.clear`'s but is about 15% dimmer, and the glow with it; the shader matches its highlight to about 2 levels RMS across the rim band. Control Center's dark outline also wraps much further up the sides (about twice as dark 60° off the vertical), but on our glass that read as too heavy an edge, so the outline stays at the `.clear` fit. The ring measurements and the fit were done with a numpy copy of the shader's rim and edge, checked against the real shader to under a level.
 
 ### Beyond Apple's clear glass
 
@@ -99,7 +105,7 @@ Two things are added on top of the fit: an elevation shadow, because `.clear` ha
 
 ## Tuning the look
 
-Every constant that shapes how the glass looks, by what it changes. The two render paths share them: the Chromium SVG filter and the Safari/Firefox shader read the same `REFRACTION` numbers, and the canvas pass (rim, tint, shadow) is the same shader on both. To see a change on the Safari/Firefox path without leaving Chrome, set `localStorage.hover_glass_capture = "1"` and reload.
+Every constant that shapes how the glass looks, by what it changes. The material constants (`REFRACTION`, `FROST`) live in glass_material.ts, shared by the ball and the tool buttons, so a change there changes both. The two render paths share them: the Chromium SVG filter and the Safari/Firefox shader read the same `REFRACTION` numbers, and the canvas pass (rim, tint, shadow) is the same shader on both. To see a change on the Safari/Firefox path without leaving Chrome, set `localStorage.hover_glass_capture = "1"` and reload.
 
 ### Brightness
 
@@ -107,16 +113,18 @@ What the page looks like through the middle of the ball, in sRGB, is the toned p
 
     out = (1 − BODY_ALPHA) · (toneSlope · in + toneOffset) + BODY_ALPHA · tint
 
-With the defaults (`toneSlope` 1, `toneOffset` 0.092, `BODY_ALPHA_DAY` 0.05, the default white ball gradient) that is about `0.95 · in + 0.137`. Apple's `.clear` measured `0.954 · in + 0.127`, so the day glass is already a touch brighter than Apple's. The lift shows most over dark content (night pages, dark wallpapers), as a grey veil; over white paper the output clips at white, so it barely shows there.
+With the defaults (`toneSlope` 1, `toneOffset` 0.075, `BODY_ALPHA_DAY` 0.05, the default white ball gradient) that is about `0.95 · in + 0.121`. Apple's `.clear` measured `0.954 · in + 0.127`, so the day glass is a touch dimmer than Apple's. The lift shows most over dark content (night pages, dark wallpapers), as a grey veil; over white paper the output clips at white, so it barely shows there.
 
-| Constant | Where | Default | What it does |
-| -------- | ----- | ------- | ------------ |
-| `REFRACTION.toneOffset` | glass_effect.ts | 0.092 | **The main brightness knob.** A flat lift added to the page through the glass. Lower it to dim the glass: 0.06 gives about `0.95 · in + 0.107`. |
-| `REFRACTION.toneSlope` | glass_effect.ts | 1 | Contrast of the page through the glass. Below 1 pulls whites down as well as lifting blacks less, so it dims bright pages, which `toneOffset` can't. |
-| `REFRACTION.frostSaturate` | glass_effect.ts | 0.8 | Saturation of the page through the glass. Not brightness, but lower reads as greyer and so paler. |
-| `BODY_ALPHA_DAY`, `BODY_ALPHA_NIGHT` | glass_shaders.ts | 0.05 | Opacity of the ball's own gradient over the page. With the white default gradient (or the night tint), more of it is more veil. |
-| `RIM_GLOW`, `RIM_HAIR` | glass_shaders.ts | 0.26, 0.3 | Additive light on the top and bottom edges only. |
-| `GLOW_GAIN`, `GLOW_ALPHA` | glass_shaders.ts | 0.45, 0.25 | The pointer glow, only while hovering or pressing. |
+| Constant                             | Where             | Default    | What it does                                                                                                                                         |
+| ------------------------------------ | ----------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REFRACTION.toneOffset`              | glass_material.ts | 0.075      | **The main brightness knob.** A flat lift added to the page through the glass. Lower it to dim the glass: 0.06 gives about `0.95 · in + 0.107`.      |
+| `REFRACTION.toneSlope`               | glass_material.ts | 1          | Contrast of the page through the glass. Below 1 pulls whites down as well as lifting blacks less, so it dims bright pages, which `toneOffset` can't. |
+| `REFRACTION.frostSaturate`           | glass_material.ts | 0.8        | Saturation of the page through the glass. Not brightness, but lower reads as greyer and so paler.                                                    |
+| `BODY_ALPHA_DAY`, `BODY_ALPHA_NIGHT` | glass_shaders.ts  | 0.05       | Opacity of the ball's own gradient over the page. With the white default gradient (or the night tint), more of it is more veil.                      |
+| `RIM_GLOW`, `RIM_HAIR`               | glass_shaders.ts  | 0.17, 0.34 | Additive light on the top and bottom edges; the hairline wraps round toward the sides (`RIM_HAIR_POW`).                                              |
+| `EDGE_DARK`, `EDGE_DARK_POW`         | glass_shaders.ts  | 0.43, 3.3  | The dark outline just outside the left and right edges, and how far up the sides it reaches. It balances the bright hairline.                        |
+| `EDGE_RING`                          | glass_shaders.ts  | 0.22       | The tool buttons' outline instead: the same band, as an even ring. Raise it for a firmer circle on white pages.                                     |
+| `GLOW_GAIN`, `GLOW_ALPHA`            | glass_shaders.ts  | 0.45, 0.25 | The pointer glow, only while hovering or pressing.                                                                                                   |
 
 `toneSlope` and `toneOffset` feed the Chromium filter directly and the shader through `FROST`, which is derived from them. The one copy to restate by hand is the CSS fallback frost on `.glass-backdrop` in liquid_glass.css (`brightness = toneSlope + 2 · toneOffset`, `contrast = toneSlope / brightness`). It only shows where neither refraction path mounts.
 
@@ -128,26 +136,26 @@ The blur is a user setting, **Glass Frost** in Settings (`liquid_glass_frost`, C
 - **Safari and Firefox.** The shader's 5×5 Gaussian spaces its taps the frost apart and reads them from a mip level of the page copy whose texels span the spacing, so a wide frost doesn't leave the page's detail showing through as streaks. At 1 on a 2× display it reads level 0 with whole-px taps, which is the fitted 1px exactly.
 - **CSS fallback.** `blur(var(--glass-frost))`.
 
-The tool buttons and the jump popup keep their own `blur(3px)` frost in liquid_glass.css; the setting is the ball's.
+The tool buttons follow the setting too (see "The tool buttons"). The jump popup keeps its own `blur(3px)` frost in liquid_glass.css.
 
 ### Shadow
 
 The elevation shadow is drawn by the canvas pass outside the body: two layers of the silhouette, each blurred analytically by a Gaussian (`blurredCoverage`), stacked as `1 − (1 − contact)(1 − key)`. They are in glass_shaders.ts.
 
-| Constant | Default | What it does |
-| -------- | ------- | ------------ |
-| `SHADOW_CONTACT_SIGMA` | 1.6 px | Softness of the contact shadow, the dark line hugging the rim where the glass meets the page. |
-| `SHADOW_CONTACT_Y` | 0.5 px | How far down it is offset. |
-| `SHADOW_CONTACT_DAY`, `_NIGHT` | 0.14, 0.30 | Its opacity. |
-| `SHADOW_KEY_SIGMA` | 7 px | Softness of the key shadow, the diffuse one cast below the ball. |
-| `SHADOW_KEY_Y` | 4 px | How far down it falls: more reads as floating higher. |
-| `SHADOW_KEY_DAY`, `_NIGHT` | 0.16, 0.34 | Its opacity. |
+| Constant                       | Default    | What it does                                                                                  |
+| ------------------------------ | ---------- | --------------------------------------------------------------------------------------------- |
+| `SHADOW_CONTACT_SIGMA`         | 1.6 px     | Softness of the contact shadow, the dark line hugging the rim where the glass meets the page. |
+| `SHADOW_CONTACT_Y`             | 0.5 px     | How far down it is offset.                                                                    |
+| `SHADOW_CONTACT_DAY`, `_NIGHT` | 0.14, 0.30 | Its opacity.                                                                                  |
+| `SHADOW_KEY_SIGMA`             | 6 px       | Softness of the key shadow, the diffuse one cast below the ball.                              |
+| `SHADOW_KEY_Y`                 | 4 px       | How far down it falls: more reads as floating higher.                                         |
+| `SHADOW_KEY_DAY`, `_NIGHT`     | 0.16, 0.34 | Its opacity.                                                                                  |
 
 Night is stronger because dark on dark needs more alpha to read. All four alphas at 0 is Apple's `.clear`. Keep `SHADOW_KEY_Y + 3 · SHADOW_KEY_SIGMA` well under the 60 px margin around the container (`MARGIN` in glass_effect.ts), or the shadow is cut off at the canvas edge when the blob is stretched toward it.
 
 ### Dispersion
 
-`REFRACTION.dispersion` (glass_effect.ts, default 0.04) bends red by `1 − dispersion` of the fitted bezel and blue by `1 + dispersion`, with green at exactly the fit, so contrasty edges seen through the rim split into thin coloured fringes, as a real lens's index rising toward blue does. On Chromium it is three `feDisplacementMap` passes at the three scales, recombined per channel; on Safari and Firefox the shader reads the page copy once per channel, only in the band where the bend is non-zero.
+`REFRACTION.dispersion` (glass_material.ts, default 0.04) bends red by `1 − dispersion` of the fitted bezel and blue by `1 + dispersion`, with green at exactly the fit, so contrasty edges seen through the rim split into thin coloured fringes, as a real lens's index rising toward blue does. On Chromium it is three `feDisplacementMap` passes at the three scales, recombined per channel; on Safari and Firefox the shader reads the page copy once per channel, only in the band where the bend is non-zero.
 
 Keep it small. The outermost pixels show a mirrored copy of the page from about a radius inward, so a few percent more bend sweeps across a lot of page: at 0.04 red and blue part by under 3 px at the edge, and at 0.1 the whole rim turns into a yellow-and-blue ring over any black-and-white boundary. 0 turns it off and puts the Chromium filter back to a single displacement pass.
 
@@ -160,7 +168,7 @@ So on those engines the whole ball is drawn from a copy of the page:
 - `BackdropCapture` (backdrop_capture.ts) repaints the 200 px box behind the ball into a small 2D canvas: the root and body backgrounds (image wallpaper, gradient or flat colour), each in-range page's drop shadow and paper colour, its base canvas and its zoom detail canvas, rotated as the page is and clipped to the pane's scroll area. Over those, overlay_paint.ts repaints the pane's overlay layers in their stacking order: search hits, annotations (highlights, underlines, their dashed outlines, finished drawings), then comment cards. Each SVG rect or path is redrawn from its geometry, its `transform` and its computed fill, stroke and opacity, placed through the layer's viewBox and on-screen box. Each comment card's visible box (the text box, or the collapsed tab) is redrawn from its laid-out rectangle and computed style: outer shadow, its own frosted backdrop, background colour, inset glow, then its text or icon. Reading computed style means colours, hover and selected shades, a rotated pane's dimming and values mid-transition all come from the CSS, with no table of colours to keep in step.
 - Card text is drawn word by word where the browser laid each word out (measured with a `Range`), not re-wrapped: the middle of the ball shows the copy unbent, so a line breaking one word differently would show where the ball's edge crosses the card. Positions are kept per card, relative to its text box, until the text, its width or its font changes; scrolling and moving reuse them.
 - A card frosts what is under it (`backdrop-filter: blur(5px) brightness(1.1)`). Canvas filters can't stand in, because Safari ignores `ctx.filter`, so the blur is the copy's patch shrunk by halves and scaled back up smoothly, about the same Gaussian, and brightness adds the patch onto itself. Only a fifth of it shows through the card's background anyway.
-- The WebGL pass draws that copy under the glass, over the whole body. In the band it reads the copy along the same bezel LUT as the Chromium map, with the same normal and depth from the field, three times, one per colour channel at the dispersion's three scales (each read frosted whole before its channel is kept, as the Chromium filter saturates before it splits); deeper in, where the LUT has fallen to 0, it reads it once, in place. Then it blurs it (a 5×5 Gaussian of sigma the frost setting, 1 px by default; see "Frost (blur)") and tones it (`saturate`, `contrast`, `brightness`, as CSS computes them, in sRGB) with the numbers of the CSS fallback frost (`FROST` in glass_effect.ts).
+- The WebGL pass draws that copy under the glass, over the whole body. In the band it reads the copy along the same bezel LUT as the Chromium map, with the same normal and depth from the field, three times, one per colour channel at the dispersion's three scales (each read frosted whole before its channel is kept, as the Chromium filter saturates before it splits); deeper in, where the LUT has fallen to 0, it reads it once, in place. Then it blurs it (a 5×5 Gaussian of sigma the frost setting, 1 px by default; see "Frost (blur)") and tones it (`saturate`, `contrast`, `brightness`, as CSS computes them, in sRGB) with the numbers of the CSS fallback frost (`FROST` in glass_material.ts).
 - `.glass-backdrop` is off (`data-glass-refract="capture"`): it would only be a second image of the same page to line up with the first.
 
 ### Why not bend only the rim
@@ -174,3 +182,17 @@ Things to know about it:
 - **Lag.** Safari and Firefox scroll on the compositor, and the copy follows the main thread's scroll position. During a fast scroll the ball can show the page a frame behind the page around it.
 - **Cost.** The copy is a few `drawImage` calls into a 400×400 canvas at 2× plus one texture upload: about 0.4 ms in Chrome and 2 ms in headless Firefox, which draws canvases in software.
 - **Checking it against Chromium.** `localStorage.hover_glass_capture = "1"` and a reload puts Chromium on this path too, so the two can be diffed on the same page. With the ball held stretched over night-mode text, the two differ by under half a level on average over the ball's box, most of it sharpness in the bent text: the SVG path blurs again after its nearest-neighbour displacement, and this one doesn't need to.
+
+## The tool buttons
+
+The six tool buttons are made of the same glass as the ball (glass_buttons.ts, owned by `GlassEffect`, mounted and unmounted with it). Each one keeps its DOM, its expand animation and its hit-testing; only the material changes:
+
+- **The bend.** The ball's bezel scaled to the button's 20 px radius (`scaledBezel` in glass_material.ts): every length times 20/35, so the band is the same share of the radius and every displacement shrinks with it. Snell's law has no length scale of its own, so this is the same piece of glass made smaller, not a stronger lens. Dispersion, frost (the Glass Frost setting) and tone are the ball's numbers.
+- **The canvas.** A `.glass-btn-canvas` child, 16 px larger than the button on each side for the shadow, drawn by the ball's own shader with a single circle: tint, rim and the elevation shadow. The crisp parts of the rim, the hairline and the dark outline, keep their width in px, as Apple's do. The soft parts, the glow's depth and both shadows' offset and blur, are scaled by the radius over the ball's (`setSoftScale`, the shader's `u_soft`): sized for the ball, they shaded the top and bottom of a 20 px button far enough in that it read as stretched vertically. The dark outline is also different: an even ring all the way round (`EDGE_RING`, 0.22, switched on by `setEvenRing`, the shader's `u_ring`) instead of the ball's dark sides. On a white page a button's bright top and bottom vanish into the paper, and dark sides alone read as ")(", taller than wide. All six share one offscreen WebGL2 context; each frame is drawn there and copied into the button's 2D canvas.
+- **Chromium.** The button's own `backdrop-filter` is a second refraction filter, `#hover-glass-button-refraction`: the ball's chain (`refractionFilterMarkup`), with a fixed map for a 40 px circle built once at 3× resolution. The map lives in the button's local space, so it scales with the button's expand and hover transforms. Nothing on the canvas depends on where the button is, so one frame serves all six.
+- **Safari and Firefox.** The live frost is off, and the shader draws each button's interior from a copy of the page behind it, as for the ball (its own `BackdropCapture`). A copy is taken when anything that refreshes the ball's copy fires (GlassEffect forwards it), and on every frame while a button is mid-transition (expand, collapse, hover), since a moving lens sees a different patch of page each frame. Collapsed buttons are scale 0 and are skipped.
+- **CSS.** liquid_glass.css keys the new look off `data-glass-buttons` on the wrapper (`refract`, `capture` or `frost`), which `GlassButtons` sets once it has mounted. Until then, or without WebGL2 for it, the buttons keep the plain frosted circle under `[data-glass="on"]`.
+
+`MARGIN` in glass_buttons.ts must cover the key shadow at the button's scale (`(SHADOW_KEY_Y + 3 · SHADOW_KEY_SIGMA) · 20/35`, 12.6 px), and the `.glass-btn-canvas` inset and size in liquid_glass.css restate it.
+
+Not yet in the glass: the jump-to-page popup and its to-top button, which still wear the old button material (`blur(3px) saturate(160%)` and inset rims).

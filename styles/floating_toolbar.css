@@ -206,7 +206,7 @@ body {
   justify-content: center;
   pointer-events: auto;
   opacity: 0;
-  transform: scale(0) translateY(0);
+  transform: translateY(0) scale(0);
   transition:
     opacity var(--transition-slow) var(--btn-delay),
     transform 0.5s var(--btn-delay) cubic-bezier(0.165, 0.84, 0.44, 1);
@@ -215,7 +215,8 @@ body {
 [data-state="expanding"] .tool-btn,
 [data-state="expanded"] .tool-btn {
   opacity: 1;
-  transform: scale(var(--btn-scale)) translateY(var(--btn-y));
+  /* --btn-y is in screen px: the translate applies after the scale. */
+  transform: translateY(var(--btn-y)) scale(var(--btn-scale));
 }
 
 [data-state="expanded"] .tool-btn {
@@ -223,12 +224,12 @@ body {
 }
 
 [data-state="expanded"] .tool-btn:hover {
-  transform: scale(calc(var(--btn-scale) * 1.1)) translateY(var(--btn-y));
+  transform: translateY(var(--btn-y)) scale(calc(var(--btn-scale) * 1.1));
 }
 
 [data-state="collapsing"] .tool-btn {
   opacity: 0;
-  transform: scale(0) translateY(0);
+  transform: translateY(0) scale(0);
 }
 
 .rotate-icon {
